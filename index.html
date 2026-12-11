@@ -3,258 +3,80 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F4F4F0">
-<meta name="description" content="Etiquetas de validade para cozinha: cadastre o produto, informe a validade original e imprima na impressora térmica Bluetooth.">
-<title>Etiquetas de validade</title>
+<meta name="theme-color" content="#283475">
+<meta name="description" content="Porto Etiquetas: etiquetas de validade, controle de temperatura, checklists e perdas para cozinhas. Imprime na térmica Bluetooth.">
+<title>Porto Etiquetas</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icone.svg" type="image/svg+xml">
+<link rel="icon" href="marca/porto-selo-96.png" type="image/png">
 <link rel="apple-touch-icon" href="icone-192.png">
+<link rel="preload" href="fontes/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="estilo.css">
+<script src="vendor/qrcode.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-inicio" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></symbol>
   <symbol id="i-etiqueta" viewBox="0 0 24 24"><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1 1 0 0 1 0 1.4l-7.3 7.3a1 1 0 0 1-1.4 0z"/><circle cx="8" cy="8" r="1.6"/></symbol>
   <symbol id="i-calendario" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17M8 14.5h3"/></symbol>
-  <symbol id="i-lista" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.8" cy="6.5" r="1.2"/><circle cx="4.8" cy="12" r="1.2"/><circle cx="4.8" cy="17.5" r="1.2"/></symbol>
-  <symbol id="i-ajustes" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></symbol>
+  <symbol id="i-termometro" viewBox="0 0 24 24"><path d="M10 13.5V5a2 2 0 1 1 4 0v8.5a4 4 0 1 1-4 0z"/><path d="M12 9v7"/></symbol>
+  <symbol id="i-mais" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/></symbol>
   <symbol id="i-impressora" viewBox="0 0 24 24"><path d="M7 9V3.5h10V9"/><rect x="3.5" y="9" width="17" height="8" rx="2"/><path d="M7 14h10v6.5H7z"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1"/><path d="M14 14h2.5v2.5H14zM18 18h2.5v2.5H18zM18 14h2.5M14 18v2.5"/></symbol>
   <symbol id="i-voltar" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
-  <symbol id="i-mais" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-seta" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-adic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-busca" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-lixo" viewBox="0 0 24 24"><path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7"/></symbol>
+  <symbol id="i-lista" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.8" cy="6.5" r="1.2"/><circle cx="4.8" cy="12" r="1.2"/><circle cx="4.8" cy="17.5" r="1.2"/></symbol>
+  <symbol id="i-equipe" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.3"/><path d="M3 19.5c.8-3.2 3.1-5 6-5s5.2 1.8 6 5"/><circle cx="17" cy="9.5" r="2.5"/><path d="M16.5 14.6c2.3.2 3.9 1.7 4.5 4.4"/></symbol>
+  <symbol id="i-relatorio" viewBox="0 0 24 24"><path d="M6 3.5h8.5L19 8v12.5H6z"/><path d="M14 3.5V8h5M9 13h7M9 16.5h7M9 9.5h3"/></symbol>
+  <symbol id="i-ajustes" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></symbol>
+  <symbol id="i-loja" viewBox="0 0 24 24"><path d="M4 9.5 5.5 4h13L20 9.5M4 9.5h16M4 9.5v10.5h16V9.5M9.5 20v-6h5v6"/></symbol>
+  <symbol id="i-nuvem" viewBox="0 0 24 24"><path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.4 1.6A3.8 3.8 0 0 1 17 18.5z"/><path d="M12 11v5M9.8 13.4 12 11l2.2 2.4"/></symbol>
+  <symbol id="i-ajuda" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.5a2.4 2.4 0 1 1 3.4 2.2c-.7.3-1.1 1-1.1 1.8v.5M12 17h.01"/></symbol>
+  <symbol id="i-alerta" viewBox="0 0 24 24"><path d="M12 4 21 19.5H3z"/><path d="M12 10v4.5M12 17.2h.01"/></symbol>
 </svg>
 
 <header class="topo">
   <div class="marca">
-    <span class="marca-icone" aria-hidden="true"><svg><use href="#i-etiqueta"/></svg></span>
-    <div class="marca-texto"><strong>Etiquetas</strong><span id="nomeEstab">de validade</span></div>
+    <img src="marca/porto-logo-branco.png" alt="Porto Balanças" width="640" height="155">
+    <span class="marca-app">Etiquetas</span>
   </div>
-  <button id="btnInstalar" class="chip-topo" type="button" hidden>Instalar</button>
-  <button id="btnImpressora" class="pilula" type="button" aria-live="polite">
-    <span class="ponto" aria-hidden="true"></span><svg class="ic" aria-hidden="true"><use href="#i-impressora"/></svg><span id="txtImpressora">Conectar</span>
-  </button>
+  <div class="topo-acoes">
+    <button id="btnInstalar" class="topo-chip" type="button" hidden>Instalar</button>
+    <button id="btnUsuario" class="topo-chip" type="button" hidden><span class="avatar" id="avatarTopo"></span><span id="nomeTopo"></span></button>
+    <button id="btnImpressora" class="topo-icone" type="button" aria-label="Impressora"><svg><use href="#i-impressora"/></svg><span class="ponto"></span></button>
+    <button id="btnLerQR" class="topo-icone" type="button" aria-label="Ler o QR da etiqueta"><svg><use href="#i-qr"/></svg></button>
+  </div>
 </header>
 
 <main>
-  <!-- ETIQUETAR -->
-  <section id="aba-etiquetar" class="aba" aria-labelledby="t-etiquetar">
-    <h1 id="t-etiquetar" class="titulo-aba">O que você abriu?</h1>
-    <label class="busca"><svg class="ic" aria-hidden="true"><use href="#i-busca"/></svg><input id="busca" type="search" placeholder="Buscar produto" autocomplete="off" aria-label="Buscar produto"></label>
+  <section id="aba-inicio" class="aba" aria-label="Início"></section>
+  <section id="aba-etiquetar" class="aba" aria-label="Etiquetar" hidden>
+    <h1 class="titulo-aba">O que você abriu ou preparou?</h1>
+    <div class="busca">
+      <svg class="ic" aria-hidden="true"><use href="#i-busca"/></svg>
+      <input id="busca" type="search" placeholder="Buscar produto" autocomplete="off" aria-label="Buscar produto">
+      <button id="btnVoz" class="busca-voz" type="button" aria-label="Falar o nome do produto" hidden><svg><use href="#i-mic"/></svg></button>
+    </div>
+    <div id="filtroCategorias" class="chips-rolagem" role="group" aria-label="Categorias"></div>
     <div id="gradeEtq" class="grade"></div>
-    <div id="vazioEtq" class="vazio" hidden>
-      <p class="vazio-titulo">Nenhum produto cadastrado ainda</p>
-      <p>Cadastre o que a cozinha abre e porciona, com quantos dias dura depois de aberto.</p>
-      <div class="vazio-acoes">
-        <button type="button" class="btn btn-pri" data-acao="novo-produto">Cadastrar produto</button>
-        <button type="button" class="btn btn-sec" data-acao="exemplos">Usar exemplos</button>
-      </div>
-    </div>
-    <p id="semResultado" class="sem-resultado" hidden>Nenhum produto com esse nome. <button type="button" class="link" data-acao="novo-produto">Cadastrar</button></p>
   </section>
-
-  <!-- VALIDADES -->
-  <section id="aba-validades" class="aba" aria-labelledby="t-validades" hidden>
-    <h1 id="t-validades" class="titulo-aba">Validades</h1>
-    <div class="segmento-abas" role="group" aria-label="Filtro">
-      <button type="button" data-filtro="uso" class="ativo">Em uso</button>
-      <button type="button" data-filtro="baixa">Baixados</button>
-    </div>
-    <div id="listaValidades"></div>
-  </section>
-
-  <!-- PRODUTOS -->
-  <section id="aba-produtos" class="aba" aria-labelledby="t-produtos" hidden>
-    <div class="titulo-linha">
-      <h1 id="t-produtos" class="titulo-aba">Produtos</h1>
-      <button type="button" class="btn btn-pri btn-p" data-acao="novo-produto"><svg class="ic" aria-hidden="true"><use href="#i-mais"/></svg>Novo</button>
-    </div>
-    <label class="busca"><svg class="ic" aria-hidden="true"><use href="#i-busca"/></svg><input id="buscaProd" type="search" placeholder="Buscar produto" autocomplete="off" aria-label="Buscar produto"></label>
-    <div id="listaProdutos" class="lista"></div>
-  </section>
-
-  <!-- AJUSTES -->
-  <section id="aba-ajustes" class="aba" aria-labelledby="t-ajustes" hidden>
-    <h1 id="t-ajustes" class="titulo-aba">Ajustes</h1>
-    <form id="formAjustes" class="pilha" autocomplete="off">
-      <div class="bloco">
-        <h2>Impressora</h2>
-        <div class="cartao-impressora">
-          <div>
-            <strong id="ajImpNome">Nenhuma impressora</strong>
-            <span id="ajImpEstado">Toque em conectar com a impressora ligada.</span>
-          </div>
-          <div class="linha-botoes">
-            <button type="button" class="btn btn-pri btn-p" id="btnConectar">Conectar</button>
-            <button type="button" class="btn btn-sec btn-p" id="btnEsquecer" hidden>Esquecer</button>
-          </div>
-        </div>
-        <label class="campo"><span>Modelo</span>
-          <select id="ajModelo">
-            <option value="mtp3-cupom">VT MTP-III · papel de cupom</option>
-            <option value="mtp3-etiqueta">VT MTP-III LBT · rolo de etiqueta</option>
-            <option value="outra">Outra impressora</option>
-          </select>
-        </label>
-        <div class="duas">
-          <label class="campo"><span>Linguagem</span>
-            <select id="ajLing">
-              <option value="escpos">ESC/POS (cupom)</option>
-              <option value="tspl">TSPL (etiquetadora)</option>
-              <option value="zpl">ZPL (Zebra)</option>
-              <option value="cpcl">CPCL (portátil)</option>
-            </select>
-          </label>
-          <label class="campo"><span>Largura do papel</span>
-            <select id="ajPapel"><option value="80">80 mm</option><option value="58">58 mm</option></select>
-          </label>
-        </div>
-        <div class="linha-botoes">
-          <button type="button" class="btn btn-sec" id="btnTeste">Imprimir teste</button>
-        </div>
-      </div>
-
-      <div class="bloco">
-        <h2>Etiqueta</h2>
-        <label class="campo"><span>Tamanho</span><select id="ajTamanho"></select></label>
-        <div class="duas">
-          <label class="campo"><span>Espaço entre etiquetas</span><span class="com-unidade"><input id="ajGap" type="number" step="0.5" min="0" max="10" inputmode="decimal"><em>mm</em></span></label>
-          <label class="campo"><span>Avanço no fim</span><span class="com-unidade"><input id="ajAvanco" type="number" step="1" min="0" max="40" inputmode="numeric"><em>mm</em></span></label>
-        </div>
-        <label class="marcar"><input id="ajGirar" type="checkbox"><span>Girar 180° (se sair de cabeça para baixo)</span></label>
-      </div>
-
-      <div class="bloco">
-        <h2>Cozinha</h2>
-        <label class="campo"><span>Nome que sai na etiqueta</span><input id="ajEstab" maxlength="32" placeholder="Ex.: Restaurante Bom Sabor"></label>
-        <label class="campo"><span>Responsáveis <em>um por linha</em></span><textarea id="ajResp" rows="3" placeholder="Maria&#10;João"></textarea></label>
-      </div>
-
-      <details class="bloco avancado">
-        <summary>Ajustes finos da impressão</summary>
-        <div class="duas">
-          <label class="campo"><span>Deslocar para a direita</span><span class="com-unidade"><input id="ajOffX" type="number" step="0.5" min="0" max="30" inputmode="decimal"><em>mm</em></span></label>
-          <label class="campo"><span>Deslocar para baixo</span><span class="com-unidade"><input id="ajOffY" type="number" step="0.5" min="-5" max="10" inputmode="decimal"><em>mm</em></span></label>
-        </div>
-        <div class="duas">
-          <label class="campo"><span>Resolução</span><select id="ajDpi"><option value="203">203 dpi</option><option value="300">300 dpi</option></select></label>
-          <label class="campo"><span>Escuridão (TSPL)</span><input id="ajDens" type="number" min="0" max="15" inputmode="numeric"></label>
-        </div>
-        <div class="duas">
-          <label class="campo"><span>Pacote Bluetooth</span><span class="com-unidade"><input id="ajPacote" type="number" min="20" max="512" inputmode="numeric"><em>bytes</em></span></label>
-          <label class="campo"><span>Pausa entre pacotes</span><span class="com-unidade"><input id="ajPausa" type="number" min="0" max="300" inputmode="numeric"><em>ms</em></span></label>
-        </div>
-        <label class="marcar"><input id="ajInverter" type="checkbox"><span>Inverter preto e branco no TSPL</span></label>
-        <label class="marcar"><input id="ajGsff" type="checkbox"><span>Avançar até a próxima etiqueta pelo sensor (ESC/POS)</span></label>
-        <div class="linha-botoes">
-          <button type="button" class="btn btn-sec btn-p" data-teste="escpos">Testar ESC/POS</button>
-          <button type="button" class="btn btn-sec btn-p" data-teste="tspl">Testar TSPL</button>
-          <button type="button" class="btn btn-sec btn-p" data-teste="cpcl">Testar CPCL</button>
-          <button type="button" class="btn btn-sec btn-p" data-teste="zpl">Testar ZPL</button>
-        </div>
-        <p class="dica">Na dúvida, imprima o teste em cada linguagem: a que sair legível é a da sua impressora.</p>
-      </details>
-
-      <div class="bloco">
-        <h2>Cópia de segurança</h2>
-        <p class="dica">Os produtos e as validades ficam guardados neste aparelho. Salve uma cópia para levar a outro celular.</p>
-        <div class="linha-botoes">
-          <button type="button" class="btn btn-sec" id="btnExportar">Salvar cópia</button>
-          <label class="btn btn-sec" for="inImportar">Restaurar cópia</label>
-          <input id="inImportar" type="file" accept="application/json,.json" hidden>
-        </div>
-        <div class="linha-botoes">
-          <button type="button" class="btn btn-sec" data-acao="exemplos">Carregar produtos de exemplo</button>
-        </div>
-      </div>
-      <p class="rodape">Etiquetas de validade · versão 1 · <a href="https://anvilmarketing.com.br" target="_blank" rel="noopener">Anvil</a> para Porto Balanças · suporte (51) 3095-3007</p>
-    </form>
-  </section>
+  <section id="aba-validades" class="aba" aria-label="Validades" hidden></section>
+  <section id="aba-controles" class="aba" aria-label="Controles" hidden></section>
+  <section id="aba-mais" class="aba" aria-label="Mais" hidden></section>
 </main>
 
 <nav class="abas" aria-label="Seções">
-  <button type="button" data-aba="etiquetar" class="ativa"><svg aria-hidden="true"><use href="#i-etiqueta"/></svg><span>Etiquetar</span></button>
+  <button type="button" data-aba="inicio" class="ativa"><svg aria-hidden="true"><use href="#i-inicio"/></svg><span>Início</span></button>
+  <button type="button" data-aba="etiquetar"><svg aria-hidden="true"><use href="#i-etiqueta"/></svg><span>Etiquetar</span></button>
   <button type="button" data-aba="validades"><svg aria-hidden="true"><use href="#i-calendario"/></svg><span>Validades</span><b id="selo" class="selo" hidden></b></button>
-  <button type="button" data-aba="produtos"><svg aria-hidden="true"><use href="#i-lista"/></svg><span>Produtos</span></button>
-  <button type="button" data-aba="ajustes"><svg aria-hidden="true"><use href="#i-ajustes"/></svg><span>Ajustes</span></button>
+  <button type="button" data-aba="controles"><svg aria-hidden="true"><use href="#i-termometro"/></svg><span>Controles</span><b id="seloControles" class="selo selo-ambar" hidden></b></button>
+  <button type="button" data-aba="mais"><svg aria-hidden="true"><use href="#i-mais"/></svg><span>Mais</span></button>
 </nav>
-
-<!-- NOVA ETIQUETA -->
-<div id="folhaEtq" class="folha" role="dialog" aria-modal="true" aria-labelledby="etqNome" hidden>
-  <form id="formEtq" class="folha-corpo" novalidate autocomplete="off">
-    <header class="folha-topo">
-      <button type="button" class="btn-icone" data-fecha aria-label="Voltar"><svg><use href="#i-voltar"/></svg></button>
-      <div class="folha-titulo"><span id="etqGrupo" class="sobre"></span><h2 id="etqNome">Produto</h2></div>
-    </header>
-    <div class="folha-conteudo">
-      <fieldset class="campo">
-        <legend>Como vai ser guardado</legend>
-        <div id="etqConserv" class="opcoes"></div>
-      </fieldset>
-      <label class="campo"><span>Aberto em</span><input id="etqManip" type="datetime-local" required></label>
-      <label class="campo"><span>Validade da embalagem <em>se vencer antes, vale ela</em></span><input id="etqOriginal" type="date"></label>
-      <div class="duas">
-        <div class="campo"><label for="etqLote">Lote</label><span class="com-botao"><input id="etqLote" maxlength="20" placeholder="Opcional"><button type="button" class="btn-mini" id="btnGerarLote">Gerar</button></span></div>
-        <label class="campo"><span>Responsável</span><input id="etqResp" maxlength="18" list="listaResp" placeholder="Opcional"></label>
-      </div>
-      <datalist id="listaResp"></datalist>
-
-      <div id="resultado" class="resultado" aria-live="polite"></div>
-      <div class="previa"><canvas id="previa" aria-label="Prévia da etiqueta"></canvas></div>
-    </div>
-    <footer class="folha-acoes">
-      <div class="contador" role="group" aria-label="Quantidade">
-        <button type="button" data-qtd="-1" aria-label="Menos uma">−</button>
-        <output id="etqQtd" aria-live="polite">1</output>
-        <button type="button" data-qtd="1" aria-label="Mais uma">+</button>
-      </div>
-      <button type="submit" class="btn btn-pri btn-grande" id="btnImprimir">Imprimir</button>
-      <button type="button" class="btn-icone btn-mais" id="btnOutras" aria-label="Outras formas de imprimir" aria-haspopup="true">⋯</button>
-    </footer>
-  </form>
-</div>
-
-<!-- PRODUTO -->
-<div id="folhaProd" class="folha" role="dialog" aria-modal="true" aria-labelledby="prodTitulo" hidden>
-  <form id="formProd" class="folha-corpo" novalidate autocomplete="off">
-    <header class="folha-topo">
-      <button type="button" class="btn-icone" data-fecha aria-label="Voltar"><svg><use href="#i-voltar"/></svg></button>
-      <div class="folha-titulo"><h2 id="prodTitulo">Novo produto</h2></div>
-    </header>
-    <div class="folha-conteudo">
-      <label class="campo"><span>Nome do produto</span><input id="prodNome" maxlength="40" placeholder="Ex.: Salsicha" required></label>
-      <label class="campo"><span>Grupo <em>opcional</em></span><input id="prodGrupo" maxlength="30" list="listaGrupos" placeholder="Ex.: Frios e embutidos"></label>
-      <datalist id="listaGrupos">
-        <option value="Frios e embutidos"></option><option value="Laticínios"></option><option value="Carnes"></option><option value="Aves"></option>
-        <option value="Peixes"></option><option value="Molhos"></option><option value="Hortifrúti"></option><option value="Preparações"></option><option value="Mercearia"></option>
-      </datalist>
-      <fieldset class="campo">
-        <legend>Quantos dias dura depois de aberto</legend>
-        <p class="dica">Preencha só o que se aplica. Siga a embalagem e o manual de boas práticas da cozinha.</p>
-        <div class="tres">
-          <label class="dia dia-resfriado"><span>Resfriado</span><input id="diasResfriado" type="number" min="0" max="999" inputmode="numeric" placeholder="·"></label>
-          <label class="dia dia-congelado"><span>Congelado</span><input id="diasCongelado" type="number" min="0" max="999" inputmode="numeric" placeholder="·"></label>
-          <label class="dia dia-ambiente"><span>Ambiente</span><input id="diasAmbiente" type="number" min="0" max="999" inputmode="numeric" placeholder="·"></label>
-        </div>
-      </fieldset>
-      <label class="campo"><span>Observação na etiqueta <em>opcional</em></span><input id="prodObs" maxlength="40" placeholder="Ex.: Manter entre 0 e 5 °C"></label>
-      <p id="erroProd" class="erro" role="alert" hidden></p>
-    </div>
-    <footer class="folha-acoes">
-      <button type="button" class="btn btn-perigo" id="btnExcluirProd" hidden>Excluir</button>
-      <button type="submit" class="btn btn-pri btn-grande">Salvar</button>
-    </footer>
-  </form>
-</div>
-
-<!-- OUTRAS FORMAS -->
-<div id="menuOutras" class="folha folha-menu" role="dialog" aria-modal="true" aria-labelledby="outrasTitulo" hidden>
-  <div class="menu-corpo">
-    <h2 id="outrasTitulo">Outras formas de imprimir</h2>
-    <button type="button" class="menu-item" data-modo="rawbt"><strong>App RawBT (Android)</strong><span>Para impressora de Bluetooth clássico. Instale o RawBT grátis na Play Store e pareie a impressora nele.</span></button>
-    <button type="button" class="menu-item" data-modo="sistema"><strong>Impressora instalada</strong><span>Computador com o driver da impressora ou Android com serviço de impressão.</span></button>
-    <button type="button" class="menu-item" data-modo="imagem"><strong>Salvar a imagem da etiqueta</strong><span>Para imprimir pelo app do fabricante.</span></button>
-    <button type="button" class="btn btn-sec" data-fecha>Cancelar</button>
-  </div>
-</div>
 
 <div id="aviso" class="aviso" role="status" hidden></div>
 <div id="areaImpressao" aria-hidden="true"></div>
