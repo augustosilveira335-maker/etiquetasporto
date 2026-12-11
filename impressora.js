@@ -1,0 +1,177 @@
+// Impressão: Bluetooth (BLE) direto do navegador, impressora instalada no aparelho, ou app RawBT no Android.
+// Linguagens: ESC/POS (impressoras de cupom, como a VT MTP-III), TSPL (etiquetadoras), ZPL (Zebra) e CPCL (portáteis).
+
+const UUID = (x) => `0000${x}-0000-1000-8000-00805f9b34fb`;
+// serviço de impressão conhecido -> característica de escrita preferida
+const PREFERIDAS = new Map([
+  [UUID('18f0'), UUID('2af1')],
+  [UUID('ff00'), UUID('ff02')],
+  [UUID('ffe0'), UUID('ffe1')],
+  [UUID('fff0'), UUID('fff2')],
+  [UUID('ae30'), UUID('ae01')],
+  [UUID('fee7'), UUID('fec7')],
+  ['49535343-fe7d-4ae5-8fa9-9fafd205e455', '49535343-8841-43f4-a8d4-ecbe34729bb3'],
+  ['e7810a71-73ae-499d-8c15-faa9aef0c3f2', 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'],
+  ['38eb4a80-c570-11e3-9507-0002a5d5c51b', '38eb4a82-c570-11e3-9507-0002a5d5c51b'],
+  ['6e400001-b5a3-f393-e0a9-e50e24dcca9e', '6e400002-b5a3-f393-e0a9-e50e24dcca9e'],
+]);
+const SERVICOS = [...PREFERIDAS.keys(), UUID('ffb0'), UUID('ff10'), UUID('abf0')];
+
+const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const comPrazo = (p, ms, msg) => Promise.race([p, new Promise((_, nao) => setTimeout(() => nao(new Error(msg)), ms))]);
+
+export const impressora = {
+  disp: null,
+  carac: null,
+  aoMudar: null,
+  get nome() { return this.disp?.name || 'Impressora'; },
+  temBluetooth() { return typeof navigator !== 'undefined' && !!navigator.bluetooth; },
+  conectada() { return !!(this.carac && this.disp?.gatt?.connected); },
+
+  async escolher() {
+    const disp = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICOS });
+    await this.ligar(disp);
+    return disp;
+  },
+
+  // reconecta sem abrir a lista, quando o navegador lembra da impressora
+  async lembrar(id) {
+    if (!id || !navigator.bluetooth?.getDevices) return false;
+    try {
+      const disp = (await navigator.bluetooth.getDevices()).find((x) => x.id === id);
+      if (!disp) return false;
+      await this.ligar(disp);
+      return true;
+    } catch { return false; }
+  },
+
+  async ligar(disp) {
+    if (!disp.__ouvindo) {
+      disp.addEventListener('gattserverdisconnected', () => this.aoMudar?.());
+      disp.__ouvindo = true;
+    }
+    const srv = await comPrazo(disp.gatt.connect(), 15000, 'A impressora não respondeu. Confira se está ligada e perto do celular.');
+    let achada = null;
+    for (const s of await srv.getPrimaryServices()) {
+      let cs;
+      try { cs = await s.getCharacteristics(); } catch { continue; }
+      const pref = PREFERIDAS.get(s.uuid);
+      for (const c of cs) {
+        if (!(c.properties.write || c.properties.writeWithoutResponse)) continue;
+        if (pref && c.uuid === pref) { achada = c; break; }
+        if (!achada) achada = c;
+      }
+      if (achada && PREFERIDAS.get(achada.service.uuid) === achada.uuid) break;
+    }
+    if (!achada) {
+      try { disp.gatt.disconnect(); } catch { /* nada */ }
+      throw new Error('Conectou, mas a impressora não abriu um canal de impressão. Ela pode ser só Bluetooth clássico: use o RawBT.');
+    }
+    this.disp = disp;
+    this.carac = achada;
+    this.aoMudar?.();
+  },
+
+  async enviar(bytes, { pacote = 128, pausa = 20, progresso } = {}) {
+    if (!this.conectada()) {
+      if (!this.disp) throw new Error('Nenhuma impressora conectada.');
+      await this.ligar(this.disp);
+    }
+    const c = this.carac;
+    const semResposta = c.properties.writeWithoutResponse && typeof c.writeValueWithoutResponse === 'function';
+    for (let i = 0; i < bytes.length; i += pacote) {
+      const parte = bytes.slice(i, i + pacote);
+      if (semResposta) {
+        await c.writeValueWithoutResponse(parte);
+        if (pausa) await espera(pausa);
+      } else if (typeof c.writeValueWithResponse === 'function') await c.writeValueWithResponse(parte);
+      else await c.writeValue(parte);
+      progresso?.(Math.min(1, (i + pacote) / bytes.length));
+    }
+  },
+
+  desconectar() { try { this.disp?.gatt?.disconnect(); } catch { /* nada */ } },
+  async esquecer() {
+    this.desconectar();
+    try { await this.disp?.forget?.(); } catch { /* nada */ }
+    this.disp = null;
+    this.carac = null;
+    this.aoMudar?.();
+  },
+};
+
+// ---------------------------------------------------------------- linguagens
+const ascii = (s) => new TextEncoder().encode(s);
+export function juntar(partes) {
+  const out = new Uint8Array(partes.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of partes) { out.set(p, o); o += p.length; }
+  return out;
+}
+function hex(bits) {
+  const t = '0123456789ABCDEF';
+  let s = '';
+  for (const b of bits) s += t[b >> 4] + t[b & 15];
+  return s;
+}
+
+// img: { bits, bpr, W, H } (1 = preto). op: { ling, wmm, hmm, gap, copias, densidade, inverter, avancoMm, gsff, dpm }
+export function montarBytes(img, op) {
+  const { bits, bpr, W, H } = img;
+  const copias = Math.max(1, Math.min(99, op.copias | 0));
+  if (op.ling === 'tspl') {
+    // TSPL: no BITMAP o bit 0 imprime preto; por isso inverte (dá para desligar nos ajustes)
+    const dados = op.inverter ? bits.map((b) => ~b & 0xff) : bits;
+    return juntar([
+      ascii(`SIZE ${op.wmm} mm,${op.hmm} mm\r\nGAP ${op.gap} mm,0 mm\r\nDIRECTION 1,0\r\nREFERENCE 0,0\r\nDENSITY ${op.densidade}\r\nCLS\r\nBITMAP 0,0,${bpr},${H},0,`),
+      dados,
+      ascii(`\r\nPRINT ${copias},1\r\n`),
+    ]);
+  }
+  if (op.ling === 'zpl') {
+    return ascii(`^XA^PW${W}^LL${H}^LH0,0^FO0,0^GFA,${bits.length},${bits.length},${bpr},${hex(bits)}^FS^PQ${copias}^XZ\r\n`);
+  }
+  if (op.ling === 'cpcl') {
+    return ascii(`! 0 200 200 ${H} ${copias}\r\nPAGE-WIDTH ${W}\r\nEG ${bpr} ${H} 0 0 ${hex(bits)}\r\nFORM\r\nPRINT\r\n`);
+  }
+  // ESC/POS: imagem em faixas de até 255 linhas (GS v 0), depois avança o papel
+  const partes = [];
+  for (let k = 0; k < copias; k++) {
+    partes.push(new Uint8Array([0x1b, 0x40]));
+    for (let y0 = 0; y0 < H; y0 += 255) {
+      const h = Math.min(255, H - y0);
+      partes.push(new Uint8Array([0x1d, 0x76, 0x30, 0x00, bpr & 0xff, bpr >> 8, h & 0xff, h >> 8]));
+      partes.push(bits.slice(y0 * bpr, (y0 + h) * bpr));
+    }
+    if (op.gsff) partes.push(new Uint8Array([0x1d, 0x0c]));
+    else for (let r = Math.round((op.avancoMm || 0) * op.dpm); r > 0; r -= 255) partes.push(new Uint8Array([0x1b, 0x4a, Math.min(255, r)]));
+  }
+  return juntar(partes);
+}
+
+// ---------------------------------------------------------------- outras formas
+// Android: o app gratuito RawBT recebe os bytes e manda para impressoras de Bluetooth clássico.
+export function viaRawBT(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x2000) s += String.fromCharCode(...bytes.subarray(i, i + 0x2000));
+  window.location.href = `intent:base64,${btoa(s)}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;`;
+}
+
+// Impressora instalada no computador ou no Android (diálogo de impressão do sistema).
+export async function viaSistema(urls, wmm, hmm) {
+  const area = document.getElementById('areaImpressao');
+  area.replaceChildren();
+  const st = document.createElement('style');
+  st.textContent = `@page { size: ${wmm}mm ${hmm}mm; margin: 0 }`;
+  area.appendChild(st);
+  await Promise.all(urls.map((u) => new Promise((ok) => {
+    const im = new Image();
+    im.onload = ok;
+    im.onerror = ok;
+    im.style.width = `${wmm}mm`;
+    im.style.height = `${hmm}mm`;
+    im.src = u;
+    area.appendChild(im);
+  })));
+  window.print();
+}
