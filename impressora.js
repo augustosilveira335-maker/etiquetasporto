@@ -15,7 +15,7 @@ const PREFERIDAS = new Map([
   ['38eb4a80-c570-11e3-9507-0002a5d5c51b', '38eb4a82-c570-11e3-9507-0002a5d5c51b'],
   ['6e400001-b5a3-f393-e0a9-e50e24dcca9e', '6e400002-b5a3-f393-e0a9-e50e24dcca9e'],
 ]);
-const SERVICOS = [...PREFERIDAS.keys(), UUID('ffb0'), UUID('ff10'), UUID('abf0')];
+const SERVICOS = [...PREFERIDAS.keys(), UUID('ffb0'), UUID('ff10'), UUID('abf0'), UUID('af30'), UUID('ae00'), UUID('fee9'), UUID('ffd0'), UUID('ff80')];
 
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const comPrazo = (p, ms, msg) => Promise.race([p, new Promise((_, nao) => setTimeout(() => nao(new Error(msg)), ms))]);

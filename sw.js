@@ -1,5 +1,5 @@
 // Funciona sem internet: guarda o app no aparelho. Rede primeiro (pega atualização), cache quando estiver sem sinal.
-const VERSAO = 'porto-etiquetas-v2';
+const VERSAO = 'porto-etiquetas-v2-1';
 const ARQUIVOS = ['./', 'index.html', 'estilo.css', 'app.js', 'dados.js', 'etiqueta.js', 'impressora.js', 'leitor.js', 'manifest.webmanifest',
   'vendor/qrcode.js', 'vendor/jsQR.js', 'fontes/instrument-sans.woff2', 'fontes/unbounded.woff2', 'marca/porto-logo-branco.png', 'marca/porto-selo-96.png', 'icone-192.png', 'icone-512.png'];
 
