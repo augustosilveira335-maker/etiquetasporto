@@ -6,7 +6,7 @@ const dois = (n) => String(n).padStart(2, '0');
 // ---------------------------------------------------------------- guardar e ler
 const K = {
   cfg: 'etq2.cfg', produtos: 'etq2.produtos', etiquetas: 'etq2.etiquetas', equipe: 'etq2.equipe',
-  equipamentos: 'etq2.equipamentos', temperaturas: 'etq2.temperaturas', checklists: 'etq2.checklists', execucoes: 'etq2.execucoes', lote: 'etq2.lote',
+  equipamentos: 'etq2.equipamentos', temperaturas: 'etq2.temperaturas', checklists: 'etq2.checklists', execucoes: 'etq2.execucoes', recebimentos: 'etq2.recebimentos', lote: 'etq2.lote',
 };
 function ler(k, padrao) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : padrao; } catch { return padrao; } }
 let aoFalhar = null;
@@ -24,16 +24,16 @@ export const normal = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g
 export const CFG0 = {
   versao: 2,
   configurado: false,
-  estab: { nome: '', cnpj: '', endereco: '', telefone: '' },
+  estab: { nome: '', cnpj: '', endereco: '', telefone: '', logo: '' },
   imp: { modelo: 'mtp3-cupom', ling: 'escpos', papel: 80, tamanho: 'c80', gap: 2, avanco: 12, girar: false, offX: 0, offY: 0, dpi: 203, densidade: 10, pacote: 128, pausa: 20, inverter: true, gsff: false, id: '' },
-  campos: { estab: true, temperatura: true, original: true, lote: true, resp: true, peso: true, marca: false, sif: false, local: false, obs: true, qr: true },
+  campos: { estab: true, logo: true, alergenicos: true, temperatura: true, original: true, lote: true, resp: true, peso: true, marca: false, sif: false, local: false, obs: true, qr: true },
   equipeTrava: false, // só gerente mexe em produtos e ajustes
   usuario: '',
   telaLigada: false,
 };
 
 export const db = {
-  cfg: null, produtos: [], etiquetas: [], equipe: [], equipamentos: [], temperaturas: [], checklists: [], execucoes: [],
+  cfg: null, produtos: [], etiquetas: [], equipe: [], equipamentos: [], temperaturas: [], checklists: [], execucoes: [], recebimentos: [],
   carregar() {
     const c = ler(K.cfg, null);
     this.cfg = c ? { ...CFG0, ...c, estab: { ...CFG0.estab, ...c.estab }, imp: { ...CFG0.imp, ...c.imp }, campos: { ...CFG0.campos, ...c.campos } } : structuredClone(CFG0);
@@ -44,10 +44,11 @@ export const db = {
     this.temperaturas = ler(K.temperaturas, []);
     this.checklists = ler(K.checklists, null) ?? CHECKLISTS0.map((c) => ({ id: novoId(), ...c, itens: [...c.itens] }));
     this.execucoes = ler(K.execucoes, []);
+    this.recebimentos = ler(K.recebimentos, []);
     if (!c) migrarV1(this);
   },
   salvar(...q) { for (const k of q.length ? q : Object.keys(K)) if (k in K && k !== 'lote') gravar(K[k], this[k]); },
-  tudo() { return { app: 'porto-etiquetas', versao: 2, salvoEm: new Date().toISOString(), cfg: { ...this.cfg, imp: { ...this.cfg.imp, id: '' } }, produtos: this.produtos, etiquetas: this.etiquetas, equipe: this.equipe, equipamentos: this.equipamentos, temperaturas: this.temperaturas, checklists: this.checklists, execucoes: this.execucoes }; },
+  tudo() { return { app: 'porto-etiquetas', versao: 2, salvoEm: new Date().toISOString(), cfg: { ...this.cfg, imp: { ...this.cfg.imp, id: '' } }, produtos: this.produtos, etiquetas: this.etiquetas, equipe: this.equipe, equipamentos: this.equipamentos, temperaturas: this.temperaturas, checklists: this.checklists, execucoes: this.execucoes, recebimentos: this.recebimentos }; },
   restaurar(d) {
     const okv = (x) => Array.isArray(x);
     if (!d || (d.app !== 'porto-etiquetas' && d.app !== 'etiquetas-validade')) throw new Error('formato');
@@ -58,7 +59,7 @@ export const db = {
       if (!okv(d.produtos) || !okv(d.etiquetas)) throw new Error('formato');
       const idImp = this.cfg.imp.id;
       this.cfg = { ...CFG0, ...d.cfg, estab: { ...CFG0.estab, ...d.cfg?.estab }, imp: { ...CFG0.imp, ...d.cfg?.imp, id: idImp }, campos: { ...CFG0.campos, ...d.cfg?.campos } };
-      for (const k of ['produtos', 'etiquetas', 'equipe', 'equipamentos', 'temperaturas', 'checklists', 'execucoes']) if (okv(d[k])) this[k] = d[k];
+      for (const k of ['produtos', 'etiquetas', 'equipe', 'equipamentos', 'temperaturas', 'checklists', 'execucoes', 'recebimentos']) if (okv(d[k])) this[k] = d[k];
     }
     this.salvar();
   },
@@ -114,7 +115,11 @@ export const TIPOS = {
   preparado: { nome: 'Preparado', longo: 'Preparado ou manipulado', quando: 'PREPARADO EM', vence: 'VALIDADE', usaOriginal: false },
   descongelando: { nome: 'Descongelando', longo: 'Em descongelamento', quando: 'DESCONG. DESDE', vence: 'USAR ATÉ', usaOriginal: true },
   amostra: { nome: 'Amostra', longo: 'Amostra guardada', quando: 'COLETA', vence: 'DESCARTAR EM', usaOriginal: false },
+  recebido: { nome: 'Recebido', longo: 'Mercadoria recebida', quando: 'RECEBIDO EM', vence: 'VALIDADE', usaOriginal: false },
 };
+export const TIPOS_ETIQUETAR = ['aberto', 'preparado', 'descongelando', 'amostra'];
+// alergênicos da RDC 26/2015 (resumidos para caber na etiqueta)
+export const ALERGENICOS = ['Glúten', 'Leite', 'Ovos', 'Soja', 'Amendoim', 'Castanhas', 'Peixes', 'Crustáceos', 'Látex'];
 export const REGRA_AMOSTRA = { v: 72, u: 'h' };
 export const REGRA_DESCONG = { v: 3, u: 'd' };
 // modos de guardar que o produto aceita, para o tipo de etiqueta escolhido
@@ -256,7 +261,9 @@ export function produtosDaBiblioteca() {
   return BIBLIOTECA.map(([categoria, nome, regras, tipo = 'aberto']) => ({
     id: novoId(), nome, categoria, tipo, obs: '', marca: '', sif: '', custoKg: null,
     regras: { resfriado: regras.resfriado || null, congelado: regras.congelado || null, ambiente: regras.ambiente || null, descongelando: regras.descongelando || null },
+    alergenicos: ALERG_BIB[nome] || [],
     sugestao: true,
   }));
 }
+const ALERG_BIB = { 'Queijo muçarela fatiado': ['Leite'], 'Queijo muçarela ralado': ['Leite'], 'Queijo parmesão ralado': ['Leite'], 'Requeijão': ['Leite'], 'Creme de leite': ['Leite'], 'Leite': ['Leite'], 'Leite condensado': ['Leite'], 'Peixe cru porcionado': ['Peixes'], 'Camarão cru': ['Crustáceos'], 'Massa cozida': ['Glúten'], 'Farinha de trigo': ['Glúten'], 'Molho branco': ['Leite', 'Glúten'], 'Pudim': ['Leite', 'Ovos'] };
 export const CATEGORIAS = ['Frios e embutidos', 'Laticínios', 'Carnes', 'Aves', 'Peixes', 'Preparações', 'Molhos', 'Conservas', 'Hortifrúti', 'Sobremesas', 'Mercearia', 'Outros'];

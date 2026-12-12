@@ -108,12 +108,14 @@ function cortar(c, texto, larg) {
 
 function medir(c, { H, M, L, mm, d, s, comQR, forcar = false }) {
   const f = { topo: mm(2.3 * s), nome: mm(4.6 * s), info: mm(2.4 * s), obs: mm(2.1 * s), rotRod: mm(2.1 * s), dataRod: mm(4.9 * s) };
-  const hTopo = f.topo * 1.45;
+  const temLogo = !!(d.logo && d.logo.naturalWidth);
+  const hTopo = temLogo ? Math.max(f.topo * 1.45, mm(5.2 * s)) : f.topo * 1.45;
+  const logoW = temLogo ? Math.min(L * 0.45, hTopo * d.logo.naturalWidth / d.logo.naturalHeight) : 0;
   c.font = `800 ${f.topo}px ${FONTE}`;
   const seloW = d.selo ? c.measureText(d.selo).width + mm(2 * s) : 0;
   if (seloW > L * 0.66 && !forcar) return null;
   c.font = `700 ${f.topo}px ${FONTE}`;
-  const estab = cortar(c, d.estab || '', Math.max(0, L - seloW - mm(1.5)));
+  const estab = cortar(c, d.estab || '', Math.max(0, L - seloW - logoW - mm(temLogo ? 3 : 1.5)));
 
   let fn = f.nome;
   let linhasNome;
@@ -161,7 +163,7 @@ function medir(c, { H, M, L, mm, d, s, comQR, forcar = false }) {
   c.font = `800 ${f.rotRod}px ${FONTE}`;
   const rotW = c.measureText(d.venceRot).width;
   if (rotW + dataW + mm(4) > L && !forcar) return null;
-  return { H, M, L, mm, f, d, estab, seloW, hTopo, fn, linhasNome, g1, yMeio, hMeio, hRod, qrLado, modulo, Li, colunas, meia, passo, obs };
+  return { H, M, L, mm, f, d, estab, seloW, hTopo, logoW, fn, linhasNome, g1, yMeio, hMeio, hRod, qrLado, modulo, Li, colunas, meia, passo, obs };
 }
 
 function retanguloRedondo(c, x, y, w, h, r) {
@@ -189,8 +191,9 @@ function pintar(c, p) {
     c.fillStyle = '#000';
     c.textAlign = 'left';
   }
+  if (p.logoW) c.drawImage(d.logo, M, M, p.logoW, p.hTopo);
   c.font = `700 ${f.topo}px ${FONTE}`;
-  c.fillText(p.estab, M, M + p.hTopo / 2 + f.topo * 0.05);
+  c.fillText(p.estab, M + (p.logoW ? p.logoW + mm(1.5) : 0), M + p.hTopo / 2 + f.topo * 0.05);
 
   let y = M + p.hTopo + p.g1;
   c.textBaseline = 'top';
