@@ -328,7 +328,7 @@ function renderEtiquetar() {
     g.innerHTML = `<div class="vazio" style="grid-column:1/-1"><p class="vazio-titulo">Nenhum produto cadastrado</p><p>Comece com a lista sugerida de ${produtosDaBiblioteca().length} itens de cozinha e ajuste os prazos, ou cadastre os seus.</p><div class="vazio-acoes"><button type="button" class="btn btn-pri" data-acao="biblioteca">Usar a lista sugerida</button><button type="button" class="btn btn-sec" data-acao="novo-produto">Cadastrar produto</button></div></div>`;
     return;
   }
-  g.innerHTML = lista.map((p) => `<button type="button" class="produto" data-produto="${p.id}"><span class="p-nome">${esc(p.nome)}</span><span class="p-cat">${esc(p.categoria || '')}${p.tipo === 'preparado' ? ' · preparo' : ''}</span><span class="chips">${chipsRegras(p)}</span></button>`).join('')
+  g.innerHTML = lista.map((p) => `<div class="produto-card"><button type="button" class="produto" data-produto="${p.id}"><span class="p-nome">${esc(p.nome)}</span><span class="p-cat">${esc(p.categoria || '')}${p.tipo === 'preparado' ? ' · preparo' : ''}</span><span class="chips">${chipsRegras(p)}</span></button><button type="button" class="rapido" data-rapido="${p.id}" aria-label="Imprimir etiqueta de ${esc(p.nome)} agora"><svg><use href="#i-impressora"/></svg></button></div>`).join('')
     || `<p class="sem-resultado" style="grid-column:1/-1">Nenhum produto com esse nome. <button type="button" class="link" data-acao="novo-produto" data-nome="${esc($('#busca').value.trim())}">Cadastrar</button></p>`;
 }
 
@@ -342,12 +342,14 @@ function abrirNovaEtiqueta(p) {
     <fieldset class="campo"><legend>Como vai ser guardado</legend><div class="opcoes" id="etqConserv"></div></fieldset>
     <label class="campo"><span id="rotQuando">Aberto em</span><input id="etqManip" type="datetime-local"></label>
     <label class="campo" id="campoOriginal"><span>Validade da embalagem <em>se vencer antes, vale ela</em></span><input id="etqOriginal" type="date"></label>
+    <details class="bloco avancado" id="etqMais"><summary>Lote, peso e mais detalhes</summary>
     <div class="duas">
       <div class="campo"><label for="etqLote">Lote</label><span class="com-botao"><input id="etqLote" maxlength="20" placeholder="Opcional"><button type="button" class="btn-mini" id="btnGerarLote">Gerar</button></span></div>
       ${c.peso ? '<label class="campo"><span>Peso</span><input id="etqPeso" maxlength="12" placeholder="Ex.: 500 g"></label>' : ''}
     </div>
     ${c.marca || c.sif ? `<div class="duas">${c.marca ? `<label class="campo"><span>Marca</span><input id="etqMarca" maxlength="20" value="${esc(p.marca || '')}"></label>` : ''}${c.sif ? `<label class="campo"><span>SIF</span><input id="etqSif" maxlength="14" value="${esc(p.sif || '')}"></label>` : ''}</div>` : ''}
     ${c.local ? '<label class="campo"><span>Onde fica guardado</span><input id="etqLocal" maxlength="20" placeholder="Ex.: Geladeira 2"></label>' : ''}
+    </details>
     <div class="campo"><span>Responsável</span>${db.equipe.length ? `<div class="pessoas" id="etqPessoas">${db.equipe.map((m) => `<button type="button" class="pessoa" data-pessoa="${esc(m.nome)}" aria-pressed="${m.nome === rasc.resp}"><span class="avatar">${esc(iniciais(m.nome))}</span>${esc(m.nome)}</button>`).join('')}</div>` : `<input id="etqResp" maxlength="18" placeholder="Quem está etiquetando" value="${esc(rasc.resp)}">`}</div>
     <div id="etqPvps"></div>
     <div id="resultado" class="resultado" aria-live="polite"></div>
@@ -1000,6 +1002,22 @@ function boasVindas() {
   montar();
 }
 
+// ================================================================ imprimir na hora (um toque)
+async function imprimirRapido(p, botao) {
+  const tipo = p.tipo === 'preparado' ? 'preparado' : 'aberto';
+  const m = modosDe(p, tipo)[0];
+  if (!m) { abrirNovaEtiqueta(p); return; }
+  const agora = new Date();
+  const { vence, unidade } = calcular(agora, m[1], null);
+  const reg = { id: novoId(), codigo: novoCodigo(), tipo, produtoId: p.id, nome: p.nome, conservacao: m[0], obs: p.obs || '', manip: agora.toISOString(), original: '', vence: vence.toISOString(), unidade, lote: '', peso: '', marca: p.marca || '', sif: p.sif || '', local: '', alergenicos: p.alergenicos || [], resp: usuario()?.nome || cfg().ultimoResp || '', respId: usuario()?.id || '', qtd: 1, impressoEm: '', baixa: null };
+  if (!(await imprimirRegistro(reg, 1, 'bluetooth', botao))) return;
+  reg.impressoEm = new Date().toISOString();
+  db.etiquetas.unshift(reg);
+  db.salvar('etiquetas');
+  renderAba();
+  aviso(`${p.nome}: etiqueta impressa · vence ${textoVence(reg)}`);
+}
+
 // ================================================================ produção do dia e recebimento
 function abrirProducao() {
   if (!db.produtos.length) { aviso('Cadastre os produtos primeiro.'); return; }
@@ -1113,6 +1131,8 @@ document.addEventListener('click', (ev) => {
   if (des) { const e = achar(des.dataset.desfazer); if (t.closest('.folha')) fecharFolha(); if (e) { e.baixa = null; db.salvar('etiquetas'); renderAba(); aviso(`${e.nome} voltou para em uso`); } return; }
   const det = t.closest('[data-detalhe]');
   if (det) { const e = achar(det.dataset.detalhe); if (e) abrirDetalhe(e); return; }
+  const rp = t.closest('[data-rapido]');
+  if (rp) { const p = db.produtos.find((x) => x.id === rp.dataset.rapido); if (p) imprimirRapido(p, rp); return; }
   const pr = t.closest('[data-produto]');
   if (pr) { const p = db.produtos.find((x) => x.id === pr.dataset.produto); if (p) abrirNovaEtiqueta(p); return; }
   const cat = t.closest('[data-cat]');
