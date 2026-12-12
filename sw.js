@@ -1,6 +1,6 @@
 // Funciona sem internet: guarda o app no aparelho. Rede primeiro (pega atualização), cache quando estiver sem sinal.
-const VERSAO = 'porto-etiquetas-v5';
-const ARQUIVOS = ['./', 'index.html', 'estilo.css', 'app.js', 'dados.js', 'etiqueta.js', 'impressora.js', 'leitor.js', 'demo.js', 'manifest.webmanifest',
+const VERSAO = 'porto-etiquetas-v6';
+const ARQUIVOS = ['./', 'index.html', 'estilo.css?v=6', 'app.js?v=6', 'dados.js', 'etiqueta.js', 'impressora.js', 'leitor.js', 'demo.js', 'manifest.webmanifest',
   'vendor/qrcode.js', 'vendor/jsQR.js', 'marca/porto-logo-branco.png', 'marca/porto-selo-96.png', 'icone-192.png', 'icone-512.png'];
 
 self.addEventListener('install', (e) => {

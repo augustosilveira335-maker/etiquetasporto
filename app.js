@@ -224,6 +224,7 @@ function atualizarTopo() {
   const u = usuario();
   $('#topoEstab').textContent = cfg().estab.nome || 'Porto Balanças';
   const bu = $('#btnUsuario');
+  bu.setAttribute('aria-label', u ? 'Trocar usuário, atual ' + u.nome : 'Escolher usuário');
   bu.hidden = !db.equipe.length;
   $('#avatarTopo').textContent = u ? iniciais(u.nome) : '?';
   $('#nomeTopo').textContent = u ? primeiroNome(u.nome) : 'Quem é você?';
@@ -265,6 +266,7 @@ function perdasNoPeriodo(ini, fim) {
 // ================================================================ navegação
 let abaAtual = 'inicio';
 function irPara(aba) {
+  if (aba !== 'inicio') filtroInicio = '';
   abaAtual = aba;
   $$('.abas button').forEach((b) => {
     const ativa = b.dataset.aba === aba;
@@ -292,12 +294,24 @@ function itemEtiqueta(e) {
     : `<button type="button" class="btn btn-sec btn-p" data-usado="${e.id}"><svg class="ic"><use href="#i-check"/></svg>Usado</button><button type="button" class="btn btn-sec btn-p" data-descartar="${e.id}"><svg class="ic"><use href="#i-lixo"/></svg>Descartar</button><button type="button" class="btn btn-sec btn-p" data-reimprimir="${e.id}">Reimprimir</button>`;
   return `<article class="item"><button type="button" class="item-toque" data-detalhe="${e.id}"><span class="item-topo"><span class="item-nome">${esc(e.nome)}</span>${direita}</span><span class="item-meta">${meta}${e.baixa ? '' : ` · <b>${esc(relativo(e))}</b>`}</span></button><div class="item-acoes">${acoes}</div></article>`;
 }
+let filtroInicio = '';
 function renderInicio() {
   const agora = new Date();
   const at = ativas();
   const cont = (st) => at.filter((e) => situacao(e, agora) === st).length;
   const vencidos = cont('vencido'), hoje = cont('hoje'), amanha = cont('amanha');
-  const impressasHoje = db.etiquetas.filter((e) => e.impressoEm && diasEntre(new Date(e.impressoEm), agora) === 0).reduce((n, e) => n + (e.qtd || 1), 0);
+  const semana = Array.from({ length: 7 }, (_, i) => {
+    const dia = new Date(agora);
+    dia.setDate(dia.getDate() - 6 + i);
+    return { dia, total: 0 };
+  });
+  for (const e of db.etiquetas) {
+    if (!e.impressoEm) continue;
+    const registro = semana[6 - diasEntre(new Date(e.impressoEm), agora)];
+    if (registro) registro.total += e.qtd || 1;
+  }
+  const maximo = Math.max(1, ...semana.map(d => d.total));
+  const impressasHoje = semana[6].total;
   const pend = pendencias();
   const pTemp = pend.find((p) => p.tipo === 'temperaturas');
   const pCheck = pend.filter((p) => p.tipo === 'checklists');
@@ -306,44 +320,79 @@ function renderInicio() {
   const recentes = [...db.etiquetas].sort((a, b) => String(b.impressoEm).localeCompare(String(a.impressoEm))).slice(0, 4);
   const rotina = (simbolo, titulo, detalhe, destino) => `
     <button type="button" class="rotina" ${destino}>
-      ${icone(simbolo)}<span><strong>${titulo}</strong><small>${esc(detalhe)}</small></span>${icone('i-seta')}
+      ${icone(simbolo)}<span><strong>${titulo}</strong><small>${esc(detalhe)}</small></span>${icone('i-seta-diag')}
     </button>`;
   const data = agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const periodos = [
+    ['vencido', vencidos, vencidos === 1 ? 'Vencido' : 'Vencidos'],
+    ['hoje', hoje, hoje === 1 ? 'Vence hoje' : 'Vencem hoje'],
+    ['amanha', amanha, 'Amanhã'],
+  ];
+  const fila = at.filter(e => filtroInicio ? situacao(e, agora) === filtroInicio : situacao(e, agora) !== 'depois')
+    .sort((a, b) => venceDe(a) - venceDe(b));
+  const linha = (e) => {
+    const st = situacao(e, agora);
+    const legenda = { vencido: 'Vencido', hoje: 'Hoje', amanha: 'Amanhã' }[st];
+    return `<button type="button" class="registro" data-detalhe="${esc(e.id)}">
+      <span><strong>${esc(e.nome)}</strong><small>${esc([CONSERVACOES[e.conservacao]?.nome, e.lote && 'Lote ' + e.lote].filter(Boolean).join(' · '))}</small></span>
+      <span class="prazo ${st}">${legenda}</span>${icone('i-seta')}
+    </button>`;
+  };
   $('#aba-inicio').innerHTML = `
-    <div class="cab-dia">
-      <div><h1>${saudacao()}${u ? ', ' + esc(primeiroNome(u.nome)) : ''}</h1><span>${data}</span></div>
-      ${cfg().demo ? '<span class="badge">Demonstração</span>' : ''}
+    <div class="contexto">
+      <h1>${saudacao()}${u ? ', ' + esc(primeiroNome(u.nome)) : ''}</h1>
+      <span>${data}</span>
+      ${cfg().demo ? '<small>Demo</small>' : ''}
     </div>
-    <div class="painel">
-      <button type="button" class="banner" data-ir="etiquetar">
-        <span class="chamada">Nova etiqueta</span>
-        <span>${impressasHoje} ${impressasHoje === 1 ? 'etiqueta impressa' : 'etiquetas impressas'} hoje</span>
-        <span class="convite">Etiquetar ${icone('i-seta-dir')}</span>
-        <span class="papel" aria-hidden="true"><img src="marca/porto-selo-96.png" alt=""><i></i></span>
-      </button>
-      <button type="button" class="resumo" data-ir="validades">
-        <span class="resumo-topo">Validades <small>Ver todas ${icone('i-seta-dir')}</small></span>
-        <span class="prazos">
-          <span class="${vencidos ? 'urgente' : ''}"><b>${vencidos}</b>${vencidos === 1 ? 'Vencido' : 'Vencidos'}</span>
-          <span class="${hoje ? 'atencao' : ''}"><b>${hoje}</b>${hoje === 1 ? 'Vence' : 'Vencem'} hoje</span>
-          <span><b>${amanha}</b>Amanhã</span>
-        </span>
-      </button>
+    <section class="volume" aria-label="Impressões">
+      <div class="turno">
+        <span class="legenda">Impressões de hoje</span>
+        <div><b>${impressasHoje}</b> ${impressasHoje === 1 ? 'etiqueta' : 'etiquetas'}</div>
+        <button type="button" data-ir="etiquetar">${icone('i-adic')} Nova etiqueta</button>
+      </div>
+      <div class="grafico">
+        <span class="legenda">Últimos 7 dias</span>
+        <div class="barras">${semana.map(({dia, total}) => `
+          <div><b>${total}</b><i style="height:${total / maximo * 64}px"></i>
+          <span>${dia.toLocaleDateString('pt-BR', {weekday:'short'}).slice(0, 3)}</span></div>`).join('')}
+        </div>
+      </div>
+    </section>
+    <div class="via">
+      <button type="button" data-buscar>${icone('i-busca')} Buscar produto</button>
+      <button type="button" data-acao="ler-qr">${icone('i-qr')} Ler etiqueta</button>
     </div>
-    <h2 class="secao">Rotina da cozinha</h2>
+    <div class="bancada">
+    <section>
+      <h2 class="secao">Validades <button type="button" data-ir="validades">Ver todas ${icone('i-seta-dir')}</button></h2>
+      <div class="periodos" role="group" aria-label="Filtrar por validade">
+        ${periodos.map(([st, n, nome]) => `<button type="button" class="${st}" data-prazo="${st}" aria-pressed="${filtroInicio === st}"><b>${String(n).padStart(2, '0')}</b><span>${nome}</span></button>`).join('')}
+      </div>
+      <div class="fila" aria-live="polite">
+        ${fila.slice(0, 4).map(linha).join('') || '<p>Nenhum produto neste período.</p>'}
+        ${fila.length > 4 ? '<button class="abrir-lista" type="button" data-ir="validades">Conferir lista completa ' + icone('i-seta-dir') + '</button>' : ''}
+      </div>
+    </section>
+    <section>
+    <h2 class="secao">Impressão rápida <button type="button" data-ir="etiquetar">Catálogo ${icone('i-seta-dir')}</button></h2>
+    <div class="frequentes">${produtosFrequentes()}</div>
+    <button type="button" class="lote" data-acao="producao">
+      ${icone('i-producao')}<span><strong>Impressão em lote</strong>Selecionar vários produtos</span>${icone('i-seta-dir')}
+    </button>
+    </section>
+    </div>
+    <h2 class="secao">Controles da cozinha</h2>
     <div class="rotinas">
       ${rotina('i-termometro', 'Temperaturas', pTemp ? pTemp.sub : 'Sem pendências', 'data-ir="controles" data-controle="temperaturas"')}
       ${rotina('i-lista', 'Checklists', pCheck.length ? `${pCheck.length} ${pCheck.length === 1 ? 'pendente' : 'pendentes'} hoje` : 'Sem pendências', 'data-ir="controles" data-controle="checklists"')}
       ${rotina('i-caminhao', 'Recebimento', 'Conferir entrega', 'data-acao="recebimento"')}
-      ${rotina('i-qr', 'Ler etiqueta', 'Escanear QR Code', 'data-acao="ler-qr"')}
+      ${rotina('i-relatorio', 'Relatórios', 'Consultar e exportar', 'data-mais="relatorios"')}
     </div>
-    <button type="button" class="lote" data-acao="producao">
-      ${icone('i-producao')}<span><strong>Produção do dia</strong>Imprimir etiquetas em lote</span>${icone('i-seta-dir')}
-    </button>
+    <div class="historico"><section>
     <h2 class="secao">Perdas no mês</h2>
     <button type="button" class="cartao-linha" data-mais="relatorios">${icone('i-relatorio')}<div><strong>${perdas.valor ? moeda(perdas.valor) : `${perdas.n} ${perdas.n === 1 ? 'descarte' : 'descartes'}`}</strong><span>${perdas.n} ${perdas.n === 1 ? 'item descartado' : 'itens descartados'}${perdas.kg ? ` · ${fmtKg(perdas.kg)}` : ''}</span></div>${icone('i-seta')}</button>
-    <h2 class="secao">Últimas etiquetas ${recentes.length ? '<button type="button" data-ir="validades">Ver todas</button>' : ''}</h2>
-    ${recentes.length ? `<div class="lista">${recentes.map(itemEtiqueta).join('')}</div>` : '<div class="vazio"><p class="vazio-titulo">Nenhuma etiqueta ainda</p><p>Toque em Etiquetar, escolha o produto e imprima.</p></div>'}`;
+    </section><section><h2 class="secao">Últimas etiquetas ${recentes.length ? '<button type="button" data-ir="validades">Ver todas</button>' : ''}</h2>
+    ${recentes.length ? `<div class="lista">${recentes.map(itemEtiqueta).join('')}</div>` : '<div class="vazio"><p class="vazio-titulo">Nenhuma etiqueta ainda</p><p>Toque em Etiquetar, escolha o produto e imprima.</p></div>'}</section></div>`;
 }
 
 // ================================================================ etiquetar
@@ -355,6 +404,19 @@ function usoRecente() {
   return n;
 }
 const chipsRegras = (p) => ['resfriado', 'congelado', 'ambiente'].filter((k) => p.regras?.[k]).map((k) => `<span class="chip ${k}">${CONSERVACOES[k].nome} · ${fmtRegra(p.regras[k])}</span>`).join('');
+function produtosFrequentes() {
+  const uso = usoRecente();
+  const produtos = [...db.produtos].sort((a, b) => (uso.get(b.id) || 0) - (uso.get(a.id) || 0)
+    || a.nome.localeCompare(b.nome, 'pt-BR')).slice(0, 4);
+  return produtos.map(p => {
+    const modo = modosDe(p, p.tipo === 'preparado' ? 'preparado' : 'aberto')[0];
+    const detalhe = modo ? CONSERVACOES[modo[0]].nome + ' · ' + fmtRegra(modo[1]) : p.categoria;
+    return `<div class="frequente">
+      <button type="button" data-produto="${esc(p.id)}"><strong>${esc(p.nome)}</strong><small>${esc(detalhe)}</small></button>
+      <button type="button" class="rapido" data-rapido="${esc(p.id)}" aria-label="Imprimir etiqueta de ${esc(p.nome)} agora">${icone('i-impressora')}</button>
+    </div>`;
+  }).join('') || '<button type="button" class="abrir-lista" data-ir="etiquetar">Cadastrar primeiro produto</button>';
+}
 function renderEtiquetar() {
   const termo = normal($('#busca').value.trim());
   const cats = [...new Set(db.produtos.map((p) => p.categoria || 'Outros'))].sort((a, b) => CATEGORIAS.indexOf(a) - CATEGORIAS.indexOf(b));
@@ -1152,6 +1214,21 @@ function abrirRecebimento() {
 // ================================================================ eventos gerais
 document.addEventListener('click', (ev) => {
   const t = ev.target;
+  if (t.closest('[data-buscar]')) {
+    filtroCat = '';
+    $('#busca').value = '';
+    irPara('etiquetar');
+    $('#busca').focus();
+    return;
+  }
+  const prazo = t.closest('[data-prazo]');
+  if (prazo) {
+    const valor = prazo.dataset.prazo;
+    filtroInicio = filtroInicio === valor ? '' : valor;
+    renderInicio();
+    $(`[data-prazo="${valor}"]`).focus({ preventScroll: true });
+    return;
+  }
   const ir = t.closest('[data-ir]');
   if (ir && !t.closest('.folha')) {
     if (ir.dataset.controle) abaControle = ir.dataset.controle;

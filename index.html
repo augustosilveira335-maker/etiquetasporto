@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="marca/porto-selo-96.png" type="image/png">
 <link rel="apple-touch-icon" href="icone-192.png">
-<link rel="stylesheet" href="estilo.css">
+<link rel="stylesheet" href="estilo.css?v=6">
 <script src="vendor/qrcode.js"></script>
 </head>
 <body>
@@ -63,10 +63,11 @@
 <main>
   <section id="aba-inicio" class="aba" aria-label="Início"></section>
   <section id="aba-etiquetar" class="aba" aria-label="Etiquetar" hidden>
+    <h1 class="titulo-aba">Nova etiqueta</h1>
     <div class="barra-etq">
       <div class="busca">
         <svg class="ic" aria-hidden="true"><use href="#i-busca"/></svg>
-        <input id="busca" type="search" placeholder="Qual produto?" autocomplete="off" aria-label="Buscar produto">
+        <input id="busca" type="search" placeholder="Buscar produto ou categoria" autocomplete="off" aria-label="Buscar produto">
         <button id="btnVoz" class="busca-voz" type="button" aria-label="Falar o nome do produto" hidden><svg><use href="#i-mic"/></svg></button>
       </div>
       <div id="filtroCategorias" class="chips-rolagem" role="group" aria-label="Categorias"></div>
@@ -89,6 +90,6 @@
 
 <div id="aviso" class="aviso" role="status" hidden></div>
 <div id="areaImpressao" aria-hidden="true"></div>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=6"></script>
 </body>
 </html>
