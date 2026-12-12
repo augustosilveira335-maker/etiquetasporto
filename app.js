@@ -19,15 +19,6 @@ const MODELOS = {
   'mtp3-cupom': { ling: 'escpos', papel: 80, tamanho: 'c80', avanco: 12, gsff: false },
   'mtp3-etiqueta': { ling: 'tspl', papel: 80, tamanho: '50x40', gap: 2, avanco: 0 },
 };
-const ICONE_CAT = { 'Frios e embutidos': 'k-frios', 'Laticínios': 'k-laticinios', 'Carnes': 'k-carnes', 'Aves': 'k-aves', 'Peixes': 'k-peixes', 'Preparações': 'k-preparacoes', 'Molhos': 'k-molhos', 'Conservas': 'k-conservas', 'Hortifrúti': 'k-hortifruti', 'Sobremesas': 'k-sobremesas', 'Mercearia': 'k-mercearia' };
-const T3 = (n) => `3d/${n}_3d.png`;
-const EMOJI_PALAVRA = [[/salsicha|linguica|calabresa/, 'hot_dog'], [/bacon/, 'bacon'], [/presunto|mortadela|peito de peru|salame/, 'cut_of_meat'], [/queijo|requeijao|mucarela|parmesao/, 'cheese_wedge'],
-  [/leite de coco/, 'coconut'], [/leite/, 'glass_of_milk'], [/manteiga/, 'butter'], [/frango|ave/, 'poultry_leg'], [/camarao/, 'shrimp'], [/peixe/, 'fish'], [/carne/, 'cut_of_meat'], [/arroz/, 'cooked_rice'],
-  [/feijao/, 'beans'], [/molho branco/, 'bowl_with_spoon'], [/tomate|extrato/, 'tomato'], [/massa|macarrao/, 'spaghetti'], [/pure|batata|legume/, 'potato'], [/caldo|fundo|sopa/, 'pot_of_food'],
-  [/milho/, 'ear_of_corn'], [/ervilha|conserva|palmito|oleo/, 'canned_food'], [/folha|alface|rucula/, 'leafy_green'], [/fruta|maca/, 'red_apple'], [/cebola/, 'onion'], [/mousse|pudim|doce/, 'custard'],
-  [/farinha|pao/, 'bread'], [/acucar|\bsal\b/, 'salt']];
-const EMOJI_CAT = { 'Frios e embutidos': 'cut_of_meat', 'Laticínios': 'cheese_wedge', 'Carnes': 'cut_of_meat', 'Aves': 'poultry_leg', 'Peixes': 'fish', 'Preparações': 'pot_of_food', 'Molhos': 'tomato', 'Conservas': 'canned_food', 'Hortifrúti': 'leafy_green', 'Sobremesas': 'custard', 'Mercearia': 'bread' };
-function emojiDe(p) { const n = normal(p.nome); for (const [re, e] of EMOJI_PALAVRA) if (re.test(n)) return T3(e); return T3(EMOJI_CAT[p.categoria] || 'package'); }
 const icone = (id, cls = '') => `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
 // confirmação no balcão: vibra e dá um bipe curto
 let audio = null;
@@ -275,7 +266,12 @@ function perdasNoPeriodo(ini, fim) {
 let abaAtual = 'inicio';
 function irPara(aba) {
   abaAtual = aba;
-  $$('.abas button').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === aba));
+  $$('.abas button').forEach((b) => {
+    const ativa = b.dataset.aba === aba;
+    b.classList.toggle('ativa', ativa);
+    if (ativa) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
   $$('.aba').forEach((s) => { s.hidden = s.id !== `aba-${aba}`; });
   renderAba();
   window.scrollTo(0, 0);
@@ -308,30 +304,46 @@ function renderInicio() {
   const perdas = perdasNoPeriodo(new Date(agora.getFullYear(), agora.getMonth(), 1), agora);
   const u = usuario();
   const recentes = [...db.etiquetas].sort((a, b) => String(b.impressoEm).localeCompare(String(a.impressoEm))).slice(0, 4);
-  const tile = (cor, img, nome, sub, attrs) => `<button type="button" class="tile t-${cor}" ${attrs}><img src="${T3(img)}" alt=""><span><span class="tile-nome">${nome}</span><br><span class="tile-sub">${esc(sub)}</span></span><span class="tile-seta">${icone('i-seta-dir')}</span></button>`;
-  const olhar = vencidos + hoje;
+  const rotina = (simbolo, titulo, detalhe, destino) => `
+    <button type="button" class="rotina" ${destino}>
+      ${icone(simbolo)}<span><strong>${titulo}</strong><small>${esc(detalhe)}</small></span>${icone('i-seta')}
+    </button>`;
+  const data = agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
   $('#aba-inicio').innerHTML = `
-    ${cfg().demo ? '<span class="badge" style="margin-top:6px">Modo demonstração</span>' : ''}
-    <div class="ola"><span>${saudacao()}${u ? ',' : ''}</span><h1>${esc(u ? primeiroNome(u.nome) : cfg().estab.nome || 'Porto Etiquetas')}</h1></div>
-    <div class="hero">
-      <div class="hero-topo"><span>Hoje na cozinha</span><span>${agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'short' })}</span></div>
-      <div class="hero-num"><strong>${hoje}</strong><span>${hoje === 1 ? 'vence hoje' : 'vencem hoje'}</span></div>
-      <div class="hero-mini">${vencidos ? `<span class="alerta"><b>${vencidos}</b> ${vencidos === 1 ? 'vencido' : 'vencidos'} em uso</span>` : ''}<span><b>${amanha}</b> amanhã</span><span><b>${impressasHoje}</b> etiquetas hoje</span></div>
-      <button type="button" class="pilula" data-ir="etiquetar">Etiquetar agora<span class="pilula-seta">${icone('i-seta-dir')}</span></button>
+    <div class="cab-dia">
+      <div><h1>${saudacao()}${u ? ', ' + esc(primeiroNome(u.nome)) : ''}</h1><span>${data}</span></div>
+      ${cfg().demo ? '<span class="badge">Demonstração</span>' : ''}
     </div>
-    <h2 class="secao">O que você precisa agora?</h2>
-    <div class="tiles">
-      ${tile('rosa', 'spiral_calendar', 'Validades', olhar ? `${olhar} para olhar hoje` : 'Tudo em dia', 'data-ir="validades"')}
-      ${tile('azul', 'thermometer', 'Temperaturas', pTemp ? pTemp.sub : 'Registradas hoje', 'data-ir="controles" data-controle="temperaturas"')}
-      ${tile('verde', 'clipboard', 'Checklists', pCheck.length ? `${pCheck.length} ${pCheck.length === 1 ? 'pendente' : 'pendentes'} hoje` : 'Feitos hoje', 'data-ir="controles" data-controle="checklists"')}
-      ${tile('amarelo', 'pot_of_food', 'Produção do dia', 'Várias etiquetas de uma vez', 'data-acao="producao"')}
-      ${tile('roxo', 'delivery_truck', 'Recebimento', 'Conferir a entrega', 'data-acao="recebimento"')}
-      ${tile('laranja', 'mobile_phone', 'Ler etiqueta', 'QR pela câmera', 'data-acao="ler-qr"')}
+    <div class="painel">
+      <button type="button" class="banner" data-ir="etiquetar">
+        <span class="chamada">Nova etiqueta</span>
+        <span>${impressasHoje} ${impressasHoje === 1 ? 'etiqueta impressa' : 'etiquetas impressas'} hoje</span>
+        <span class="convite">Etiquetar ${icone('i-seta-dir')}</span>
+        <span class="papel" aria-hidden="true"><img src="marca/porto-selo-96.png" alt=""><i></i></span>
+      </button>
+      <button type="button" class="resumo" data-ir="validades">
+        <span class="resumo-topo">Validades <small>Ver todas ${icone('i-seta-dir')}</small></span>
+        <span class="prazos">
+          <span class="${vencidos ? 'urgente' : ''}"><b>${vencidos}</b>${vencidos === 1 ? 'Vencido' : 'Vencidos'}</span>
+          <span class="${hoje ? 'atencao' : ''}"><b>${hoje}</b>${hoje === 1 ? 'Vence' : 'Vencem'} hoje</span>
+          <span><b>${amanha}</b>Amanhã</span>
+        </span>
+      </button>
     </div>
+    <h2 class="secao">Rotina da cozinha</h2>
+    <div class="rotinas">
+      ${rotina('i-termometro', 'Temperaturas', pTemp ? pTemp.sub : 'Sem pendências', 'data-ir="controles" data-controle="temperaturas"')}
+      ${rotina('i-lista', 'Checklists', pCheck.length ? `${pCheck.length} ${pCheck.length === 1 ? 'pendente' : 'pendentes'} hoje` : 'Sem pendências', 'data-ir="controles" data-controle="checklists"')}
+      ${rotina('i-caminhao', 'Recebimento', 'Conferir entrega', 'data-acao="recebimento"')}
+      ${rotina('i-qr', 'Ler etiqueta', 'Escanear QR Code', 'data-acao="ler-qr"')}
+    </div>
+    <button type="button" class="lote" data-acao="producao">
+      ${icone('i-producao')}<span><strong>Produção do dia</strong>Imprimir etiquetas em lote</span>${icone('i-seta-dir')}
+    </button>
     <h2 class="secao">Perdas no mês</h2>
-    <button type="button" class="cartao-linha" data-mais="relatorios"><img src="${T3('wastebasket')}" alt=""><div><strong>${perdas.valor ? moeda(perdas.valor) : `${perdas.n} ${perdas.n === 1 ? 'descarte' : 'descartes'}`}</strong><span>${perdas.n} ${perdas.n === 1 ? 'item jogado fora' : 'itens jogados fora'}${perdas.kg ? ` · ${fmtKg(perdas.kg)}` : ''}</span></div>${icone('i-seta')}</button>
+    <button type="button" class="cartao-linha" data-mais="relatorios">${icone('i-relatorio')}<div><strong>${perdas.valor ? moeda(perdas.valor) : `${perdas.n} ${perdas.n === 1 ? 'descarte' : 'descartes'}`}</strong><span>${perdas.n} ${perdas.n === 1 ? 'item descartado' : 'itens descartados'}${perdas.kg ? ` · ${fmtKg(perdas.kg)}` : ''}</span></div>${icone('i-seta')}</button>
     <h2 class="secao">Últimas etiquetas ${recentes.length ? '<button type="button" data-ir="validades">Ver todas</button>' : ''}</h2>
-    ${recentes.length ? `<div class="lista">${recentes.map(itemEtiqueta).join('')}</div>` : '<div class="vazio"><p class="vazio-titulo">Nenhuma etiqueta ainda</p><p>Toque no botão azul do meio, escolha o produto e imprima.</p></div>'}`;
+    ${recentes.length ? `<div class="lista">${recentes.map(itemEtiqueta).join('')}</div>` : '<div class="vazio"><p class="vazio-titulo">Nenhuma etiqueta ainda</p><p>Toque em Etiquetar, escolha o produto e imprima.</p></div>'}`;
 }
 
 // ================================================================ etiquetar
@@ -360,7 +372,7 @@ function renderEtiquetar() {
   g.innerHTML = lista.map((p) => {
     const ks = ['resfriado', 'congelado', 'ambiente'].filter((k) => p.regras?.[k]);
     const prazo = ks.map((k) => `<span class="pz" title="${CONSERVACOES[k].nome}">${icone('c-' + k, 'ic-c')}${fmtRegra(p.regras[k])}</span>`).join('<i class="sep"></i>');
-    return `<div class="linha-produto ${ks[0] || ''}"><span class="lp-cat"><img src="${emojiDe(p)}" alt="" loading="lazy"></span><button type="button" class="lp-toque" data-produto="${p.id}"><span class="lp-nome">${esc(p.nome)}</span><span class="lp-prazo">${prazo}</span></button><button type="button" class="rapido" data-rapido="${p.id}" aria-label="Imprimir etiqueta de ${esc(p.nome)} agora"><svg><use href="#i-impressora"/></svg></button></div>`;
+    return `<div class="linha-produto ${ks[0] || ''}"><button type="button" class="lp-toque" data-produto="${p.id}"><span class="lp-nome">${esc(p.nome)}</span><span class="lp-grupo">${esc(p.categoria)}</span><span class="lp-prazo">${prazo}</span></button><button type="button" class="rapido" data-rapido="${p.id}" aria-label="Imprimir etiqueta de ${esc(p.nome)} agora"><svg><use href="#i-impressora"/></svg></button></div>`;
   }).join('')
     || `<p class="sem-resultado">Nenhum produto com esse nome. <button type="button" class="link" data-acao="novo-produto" data-nome="${esc($('#busca').value.trim())}">Cadastrar</button></p>`;
 }
@@ -1141,7 +1153,16 @@ function abrirRecebimento() {
 document.addEventListener('click', (ev) => {
   const t = ev.target;
   const ir = t.closest('[data-ir]');
-  if (ir && !t.closest('.folha')) { if (ir.dataset.controle) abaControle = ir.dataset.controle; irPara(ir.dataset.ir); return; }
+  if (ir && !t.closest('.folha')) {
+    if (ir.dataset.controle) abaControle = ir.dataset.controle;
+    if (ir.dataset.ir === 'validades') {
+      modoVal = 'uso';
+      if ($('#buscaVal')) $('#buscaVal').value = '';
+      $$('[data-modoval]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.modoval === modoVal)));
+    }
+    irPara(ir.dataset.ir);
+    return;
+  }
   const ac = t.closest('[data-acao]');
   if (ac) {
     const a = ac.dataset.acao;
