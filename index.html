@@ -48,15 +48,24 @@
 </svg>
 
 <header class="topo">
-  <div class="marca">
-    <img class="marca-selo" src="marca/porto-selo-96.png" alt="Porto Balanças" width="36" height="36">
-    <div class="marca-txt"><strong>Porto Etiquetas</strong><span id="topoEstab">Porto Balanças</span></div>
-  </div>
-  <div class="topo-acoes">
-    <button id="btnInstalar" class="topo-chip" type="button" hidden>Instalar</button>
-    <button id="btnUsuario" class="topo-chip" type="button" hidden><span class="avatar" id="avatarTopo"></span><span id="nomeTopo"></span></button>
-    <button id="btnImpressora" class="topo-icone" type="button" aria-label="Impressora"><svg><use href="#i-impressora"/></svg><span class="ponto"></span></button>
-    <button id="btnLerQR" class="topo-icone" type="button" aria-label="Ler o QR da etiqueta"><svg><use href="#i-qr"/></svg></button>
+  <div class="topo-in">
+    <div class="marca">
+      <img class="marca-selo" src="marca/porto-selo-96.png" alt="Porto Balanças" width="30" height="30">
+      <strong>Porto Etiquetas</strong><span class="marca-sep"></span><span id="topoEstab">Porto Balanças</span>
+    </div>
+    <nav class="nav-topo" aria-label="Seções">
+      <button type="button" data-aba="inicio" class="ativa">Início</button>
+      <button type="button" data-aba="validades">Validades</button>
+      <button type="button" data-aba="etiquetar">Etiquetar</button>
+      <button type="button" data-aba="controles">Controles</button>
+      <button type="button" data-aba="mais">Mais</button>
+    </nav>
+    <div class="topo-acoes">
+      <button id="btnInstalar" class="topo-chip" type="button" hidden>Instalar</button>
+      <button id="btnUsuario" class="topo-chip" type="button" hidden><span class="avatar" id="avatarTopo"></span><span id="nomeTopo"></span></button>
+      <button id="btnImpressora" class="topo-icone" type="button" aria-label="Impressora"><svg><use href="#i-impressora"/></svg><span class="ponto"></span></button>
+      <button id="btnLerQR" class="topo-icone" type="button" aria-label="Ler o QR da etiqueta"><svg><use href="#i-qr"/></svg></button>
+    </div>
   </div>
 </header>
 

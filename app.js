@@ -287,12 +287,16 @@ function renderAba() {
 function itemEtiqueta(e) {
   const st = e.baixa ? 'baixa' : situacao(e);
   const t = TIPOS[e.tipo] || TIPOS.aberto;
-  const meta = [t.nome, CONSERVACOES[e.conservacao]?.nome, e.lote && `Lote ${e.lote}`, e.peso, e.resp, `${e.qtd} ${e.qtd === 1 ? 'etiqueta' : 'etiquetas'}`].filter(Boolean).map(esc).join(' · ');
-  const direita = e.baixa ? `<span class="tag ${e.baixa.motivo === 'usado' ? 'verde' : 'vermelho'}">${esc(MOTIVOS[e.baixa.motivo] || 'Baixa')}</span>` : `<span class="vence ${st}"><b class="dia dia-${venceDe(e).getDay()}">${esc(textoVence(e).slice(0, 3))}</b>${esc(textoVence(e).slice(4))}</span>`;
+  const meta = [t.nome, CONSERVACOES[e.conservacao]?.nome, e.lote && `Lote ${e.lote}`, e.peso, e.resp].filter(Boolean).map(esc).join(' · ');
+  const cor = { vencido: 'vermelho', hoje: 'ambar', amanha: 'amarelo', depois: '' }[st] || '';
+  const rotulo = { vencido: 'Vencido', hoje: 'Vence hoje', amanha: 'Amanhã' }[st];
+  const selo = e.baixa
+    ? `<span class="badge-suave ${e.baixa.motivo === 'usado' ? 'verde' : 'vermelho'}">${esc(MOTIVOS[e.baixa.motivo] || 'Baixa')}</span>`
+    : `<span class="badge-suave ${cor}">${rotulo ? `${rotulo} · ` : ''}${esc(textoVence(e))}</span>`;
   const acoes = e.baixa
-    ? `<button type="button" class="btn btn-sec btn-p" data-desfazer="${e.id}">Voltar para em uso</button>`
-    : `<button type="button" class="btn btn-sec btn-p" data-usado="${e.id}"><svg class="ic"><use href="#i-check"/></svg>Usado</button><button type="button" class="btn btn-sec btn-p" data-descartar="${e.id}"><svg class="ic"><use href="#i-lixo"/></svg>Descartar</button><button type="button" class="btn btn-sec btn-p" data-reimprimir="${e.id}">Reimprimir</button>`;
-  return `<article class="item"><button type="button" class="item-toque" data-detalhe="${e.id}"><span class="item-topo"><span class="item-nome">${esc(e.nome)}</span>${direita}</span><span class="item-meta">${meta}${e.baixa ? '' : ` · <b>${esc(relativo(e))}</b>`}</span></button><div class="item-acoes">${acoes}</div></article>`;
+    ? `<button type="button" class="btn-xs" data-desfazer="${e.id}">Voltar para em uso</button>`
+    : `<button type="button" class="btn-xs" data-usado="${e.id}">${icone('i-check')}Usado</button><button type="button" class="btn-xs perigo" data-descartar="${e.id}">${icone('i-lixo')}Descartar</button><button type="button" class="btn-xs" data-reimprimir="${e.id}">${icone('i-impressora')}Reimprimir</button>`;
+  return `<div class="item"><button type="button" class="item-toque" data-detalhe="${e.id}"><span class="item-nome">${esc(e.nome)}</span><span class="item-meta">${meta}${e.baixa ? '' : ` · ${esc(relativo(e))}`}</span></button><div class="item-lado">${selo}<div class="item-acoes">${acoes}</div></div></div>`;
 }
 let filtroInicio = '';
 function renderInicio() {
@@ -583,7 +587,7 @@ function renderListaVal() {
   for (const e of lista) grupos[situacao(e, agora)].push(e);
   const nomes = { vencido: 'Vencidos: tirar de uso', hoje: 'Vence hoje', amanha: 'Vence amanhã', depois: 'Próximos dias' };
   const curtos = { vencido: 'Vencidos', hoje: 'Hoje', amanha: 'Amanhã', depois: 'Depois' };
-  el.innerHTML = `<div class="status-cards">${Object.keys(grupos).map((k) => `<div class="status-card ${k}"><span>${curtos[k]}</span><strong>${grupos[k].length}</strong></div>`).join('')}</div>` + Object.entries(grupos).filter(([, v]) => v.length).map(([k, v]) => {
+  el.innerHTML = `<div class="painel"><div class="metricas m4">${Object.keys(grupos).map((k) => `<div class="metrica m-${{ vencido: 'vermelho', hoje: 'ambar', amanha: 'amarelo', depois: 'verde' }[k]}"><strong>${String(grupos[k].length).padStart(2, '0')}</strong><span>${curtos[k]}</span></div>`).join('')}</div></div>` + Object.entries(grupos).filter(([, v]) => v.length).map(([k, v]) => {
     v.sort((a, b) => a.vence.localeCompare(b.vence));
     return `<h2 class="grupo-titulo ${k}">${nomes[k]} · ${v.length}</h2><div class="lista">${v.map(itemEtiqueta).join('')}</div>`;
   }).join('');
@@ -1289,7 +1293,7 @@ document.addEventListener('submit', (ev) => {
   if (v === null || v < -60 || v > 150) { aviso('Digite a temperatura, por exemplo 4 ou -18.'); return; }
   registrarTemperatura(eq, v);
 });
-$$('.abas button').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.aba)));
+$$('[data-aba]').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.aba)));
 $('#busca').addEventListener('input', renderEtiquetar);
 $('#btnLerQR').addEventListener('click', abrirLeitorQR);
 $('#btnUsuario').addEventListener('click', escolherUsuario);
