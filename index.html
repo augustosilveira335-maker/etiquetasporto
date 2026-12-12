@@ -56,16 +56,16 @@
 <main>
   <section id="aba-inicio" class="aba" aria-label="Início"></section>
   <section id="aba-etiquetar" class="aba" aria-label="Etiquetar" hidden>
-    <h1 class="titulo-aba">O que você abriu ou preparou?</h1>
-    <p class="dica" style="margin:-6px 0 12px">Toque no produto para conferir, ou na impressora azul para imprimir na hora.</p>
-    <div class="acoes-etq"><button type="button" class="btn btn-sec btn-p" data-acao="producao"><svg class="ic" aria-hidden="true"><use href="#i-lista"/></svg>Produção do dia</button><button type="button" class="btn btn-sec btn-p" data-acao="recebimento"><svg class="ic" aria-hidden="true"><use href="#i-loja"/></svg>Recebimento</button></div>
-    <div class="busca">
-      <svg class="ic" aria-hidden="true"><use href="#i-busca"/></svg>
-      <input id="busca" type="search" placeholder="Buscar produto" autocomplete="off" aria-label="Buscar produto">
-      <button id="btnVoz" class="busca-voz" type="button" aria-label="Falar o nome do produto" hidden><svg><use href="#i-mic"/></svg></button>
+    <div class="barra-etq">
+      <div class="busca">
+        <svg class="ic" aria-hidden="true"><use href="#i-busca"/></svg>
+        <input id="busca" type="search" placeholder="Qual produto?" autocomplete="off" aria-label="Buscar produto">
+        <button id="btnVoz" class="busca-voz" type="button" aria-label="Falar o nome do produto" hidden><svg><use href="#i-mic"/></svg></button>
+      </div>
+      <div id="filtroCategorias" class="chips-rolagem" role="group" aria-label="Categorias"></div>
     </div>
-    <div id="filtroCategorias" class="chips-rolagem" role="group" aria-label="Categorias"></div>
-    <div id="gradeEtq" class="grade"></div>
+    <div class="atalhos-etq"><button type="button" data-acao="producao"><svg aria-hidden="true"><use href="#i-lista"/></svg>Produção do dia</button><button type="button" data-acao="recebimento"><svg aria-hidden="true"><use href="#i-loja"/></svg>Recebimento</button></div>
+    <div id="gradeEtq" class="lista-produtos"></div>
   </section>
   <section id="aba-validades" class="aba" aria-label="Validades" hidden></section>
   <section id="aba-controles" class="aba" aria-label="Controles" hidden></section>

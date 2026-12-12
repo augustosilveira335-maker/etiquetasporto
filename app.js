@@ -325,11 +325,15 @@ function renderEtiquetar() {
     .sort((a, b) => (uso.get(b.id) || 0) - (uso.get(a.id) || 0) || a.nome.localeCompare(b.nome, 'pt-BR'));
   const g = $('#gradeEtq');
   if (!db.produtos.length) {
-    g.innerHTML = `<div class="vazio" style="grid-column:1/-1"><p class="vazio-titulo">Nenhum produto cadastrado</p><p>Comece com a lista sugerida de ${produtosDaBiblioteca().length} itens de cozinha e ajuste os prazos, ou cadastre os seus.</p><div class="vazio-acoes"><button type="button" class="btn btn-pri" data-acao="biblioteca">Usar a lista sugerida</button><button type="button" class="btn btn-sec" data-acao="novo-produto">Cadastrar produto</button></div></div>`;
+    g.innerHTML = `<div class="vazio"><p class="vazio-titulo">Nenhum produto cadastrado</p><p>Comece com a lista sugerida de ${produtosDaBiblioteca().length} itens de cozinha e ajuste os prazos, ou cadastre os seus.</p><div class="vazio-acoes"><button type="button" class="btn btn-pri" data-acao="biblioteca">Usar a lista sugerida</button><button type="button" class="btn btn-sec" data-acao="novo-produto">Cadastrar produto</button></div></div>`;
     return;
   }
-  g.innerHTML = lista.map((p) => `<div class="produto-card"><button type="button" class="produto" data-produto="${p.id}"><span class="p-nome">${esc(p.nome)}</span><span class="p-cat">${esc(p.categoria || '')}${p.tipo === 'preparado' ? ' · preparo' : ''}</span><span class="chips">${chipsRegras(p)}</span></button><button type="button" class="rapido" data-rapido="${p.id}" aria-label="Imprimir etiqueta de ${esc(p.nome)} agora"><svg><use href="#i-impressora"/></svg></button></div>`).join('')
-    || `<p class="sem-resultado" style="grid-column:1/-1">Nenhum produto com esse nome. <button type="button" class="link" data-acao="novo-produto" data-nome="${esc($('#busca').value.trim())}">Cadastrar</button></p>`;
+  g.innerHTML = lista.map((p) => {
+    const ks = ['resfriado', 'congelado', 'ambiente'].filter((k) => p.regras?.[k]);
+    const prazo = ks.map((k) => `${CONSERVACOES[k].nome} ${fmtRegra(p.regras[k])}`).join(' · ');
+    return `<div class="linha-produto ${ks[0] || ''}"><button type="button" class="lp-toque" data-produto="${p.id}"><span class="lp-nome">${esc(p.nome)}</span><span class="lp-prazo">${esc(prazo)}</span></button><button type="button" class="rapido" data-rapido="${p.id}" aria-label="Imprimir etiqueta de ${esc(p.nome)} agora"><svg><use href="#i-impressora"/></svg></button></div>`;
+  }).join('')
+    || `<p class="sem-resultado">Nenhum produto com esse nome. <button type="button" class="link" data-acao="novo-produto" data-nome="${esc($('#busca').value.trim())}">Cadastrar</button></p>`;
 }
 
 let rasc = null;
