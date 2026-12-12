@@ -20,6 +20,14 @@ const MODELOS = {
   'mtp3-etiqueta': { ling: 'tspl', papel: 80, tamanho: '50x40', gap: 2, avanco: 0 },
 };
 const ICONE_CAT = { 'Frios e embutidos': 'k-frios', 'Laticínios': 'k-laticinios', 'Carnes': 'k-carnes', 'Aves': 'k-aves', 'Peixes': 'k-peixes', 'Preparações': 'k-preparacoes', 'Molhos': 'k-molhos', 'Conservas': 'k-conservas', 'Hortifrúti': 'k-hortifruti', 'Sobremesas': 'k-sobremesas', 'Mercearia': 'k-mercearia' };
+const T3 = (n) => `3d/${n}_3d.png`;
+const EMOJI_PALAVRA = [[/salsicha|linguica|calabresa/, 'hot_dog'], [/bacon/, 'bacon'], [/presunto|mortadela|peito de peru|salame/, 'cut_of_meat'], [/queijo|requeijao|mucarela|parmesao/, 'cheese_wedge'],
+  [/leite de coco/, 'coconut'], [/leite/, 'glass_of_milk'], [/manteiga/, 'butter'], [/frango|ave/, 'poultry_leg'], [/camarao/, 'shrimp'], [/peixe/, 'fish'], [/carne/, 'cut_of_meat'], [/arroz/, 'cooked_rice'],
+  [/feijao/, 'beans'], [/molho branco/, 'bowl_with_spoon'], [/tomate|extrato/, 'tomato'], [/massa|macarrao/, 'spaghetti'], [/pure|batata|legume/, 'potato'], [/caldo|fundo|sopa/, 'pot_of_food'],
+  [/milho/, 'ear_of_corn'], [/ervilha|conserva|palmito|oleo/, 'canned_food'], [/folha|alface|rucula/, 'leafy_green'], [/fruta|maca/, 'red_apple'], [/cebola/, 'onion'], [/mousse|pudim|doce/, 'custard'],
+  [/farinha|pao/, 'bread'], [/acucar|\bsal\b/, 'salt']];
+const EMOJI_CAT = { 'Frios e embutidos': 'cut_of_meat', 'Laticínios': 'cheese_wedge', 'Carnes': 'cut_of_meat', 'Aves': 'poultry_leg', 'Peixes': 'fish', 'Preparações': 'pot_of_food', 'Molhos': 'tomato', 'Conservas': 'canned_food', 'Hortifrúti': 'leafy_green', 'Sobremesas': 'custard', 'Mercearia': 'bread' };
+function emojiDe(p) { const n = normal(p.nome); for (const [re, e] of EMOJI_PALAVRA) if (re.test(n)) return T3(e); return T3(EMOJI_CAT[p.categoria] || 'package'); }
 const icone = (id, cls = '') => `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
 // confirmação no balcão: vibra e dá um bipe curto
 let audio = null;
@@ -223,6 +231,7 @@ function abrirOutras(fn) {
 // ================================================================ topo e selos
 function atualizarTopo() {
   const u = usuario();
+  $('#topoEstab').textContent = cfg().estab.nome || 'Porto Balanças';
   const bu = $('#btnUsuario');
   bu.hidden = !db.equipe.length;
   $('#avatarTopo').textContent = u ? iniciais(u.nome) : '?';
@@ -290,34 +299,39 @@ function itemEtiqueta(e) {
 function renderInicio() {
   const agora = new Date();
   const at = ativas();
-  const cont = (s) => at.filter((e) => situacao(e, agora) === s).length;
+  const cont = (st) => at.filter((e) => situacao(e, agora) === st).length;
   const vencidos = cont('vencido'), hoje = cont('hoje'), amanha = cont('amanha');
   const impressasHoje = db.etiquetas.filter((e) => e.impressoEm && diasEntre(new Date(e.impressoEm), agora) === 0).reduce((n, e) => n + (e.qtd || 1), 0);
   const pend = pendencias();
-  const ini = new Date(agora.getFullYear(), agora.getMonth(), 1);
-  const perdas = perdasNoPeriodo(ini, agora);
+  const pTemp = pend.find((p) => p.tipo === 'temperaturas');
+  const pCheck = pend.filter((p) => p.tipo === 'checklists');
+  const perdas = perdasNoPeriodo(new Date(agora.getFullYear(), agora.getMonth(), 1), agora);
   const u = usuario();
-  const recentes = [...db.etiquetas].sort((a, b) => String(b.impressoEm).localeCompare(String(a.impressoEm))).slice(0, 5);
+  const recentes = [...db.etiquetas].sort((a, b) => String(b.impressoEm).localeCompare(String(a.impressoEm))).slice(0, 4);
+  const tile = (cor, img, nome, sub, attrs) => `<button type="button" class="tile t-${cor}" ${attrs}><img src="${T3(img)}" alt=""><span><span class="tile-nome">${nome}</span><br><span class="tile-sub">${esc(sub)}</span></span><span class="tile-seta">${icone('i-seta-dir')}</span></button>`;
+  const olhar = vencidos + hoje;
   $('#aba-inicio').innerHTML = `
-    ${cfg().demo ? '<p class="tag azul" style="margin:12px 0 0">Modo demonstração · dados de exemplo</p>' : ''}
-    <div class="saudacao"><h1>${saudacao()}${u ? `, ${esc(primeiroNome(u.nome))}` : ''}</h1><p>${esc(cfg().estab.nome || 'Porto Etiquetas')} · ${agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
-    <div class="kpis">
-      <button type="button" class="kpi ${vencidos ? 'vermelho' : ''}" data-ir="validades"><strong>${vencidos}</strong><span>${vencidos === 1 ? 'vencido em uso' : 'vencidos em uso'}</span></button>
-      <button type="button" class="kpi ${hoje ? 'laranja' : ''}" data-ir="validades"><strong>${hoje}</strong><span>vence${hoje === 1 ? '' : 'm'} hoje</span></button>
-      <button type="button" class="kpi" data-ir="validades"><strong>${amanha}</strong><span>vence${amanha === 1 ? '' : 'm'} amanhã</span></button>
-      <button type="button" class="kpi azul" data-ir="etiquetar"><strong>${impressasHoje}</strong><span>etiquetas hoje</span></button>
+    ${cfg().demo ? '<span class="badge" style="margin-top:6px">Modo demonstração</span>' : ''}
+    <div class="ola"><span>${saudacao()}${u ? ',' : ''}</span><h1>${esc(u ? primeiroNome(u.nome) : cfg().estab.nome || 'Porto Etiquetas')}</h1></div>
+    <div class="hero">
+      <div class="hero-topo"><span>Hoje na cozinha</span><span>${agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'short' })}</span></div>
+      <div class="hero-num"><strong>${hoje}</strong><span>${hoje === 1 ? 'vence hoje' : 'vencem hoje'}</span></div>
+      <div class="hero-mini">${vencidos ? `<span class="alerta"><b>${vencidos}</b> ${vencidos === 1 ? 'vencido' : 'vencidos'} em uso</span>` : ''}<span><b>${amanha}</b> amanhã</span><span><b>${impressasHoje}</b> etiquetas hoje</span></div>
+      <button type="button" class="pilula" data-ir="etiquetar">Etiquetar agora<span class="pilula-seta">${icone('i-seta-dir')}</span></button>
     </div>
-    <div class="atalhos">
-      <button type="button" class="atalho principal" data-ir="etiquetar"><svg><use href="#i-etiqueta"/></svg>Etiquetar</button>
-      <button type="button" class="atalho" data-acao="ler-qr"><svg><use href="#i-qr"/></svg>Ler etiqueta</button>
-      <button type="button" class="atalho" data-ir="controles"><svg><use href="#i-termometro"/></svg>Temperaturas</button>
+    <h2 class="secao">O que você precisa agora?</h2>
+    <div class="tiles">
+      ${tile('rosa', 'spiral_calendar', 'Validades', olhar ? `${olhar} para olhar hoje` : 'Tudo em dia', 'data-ir="validades"')}
+      ${tile('azul', 'thermometer', 'Temperaturas', pTemp ? pTemp.sub : 'Registradas hoje', 'data-ir="controles" data-controle="temperaturas"')}
+      ${tile('verde', 'clipboard', 'Checklists', pCheck.length ? `${pCheck.length} ${pCheck.length === 1 ? 'pendente' : 'pendentes'} hoje` : 'Feitos hoje', 'data-ir="controles" data-controle="checklists"')}
+      ${tile('amarelo', 'pot_of_food', 'Produção do dia', 'Várias etiquetas de uma vez', 'data-acao="producao"')}
+      ${tile('roxo', 'delivery_truck', 'Recebimento', 'Conferir a entrega', 'data-acao="recebimento"')}
+      ${tile('laranja', 'mobile_phone', 'Ler etiqueta', 'QR pela câmera', 'data-acao="ler-qr"')}
     </div>
-    <h2 class="subtitulo">Pendências de hoje</h2>
-    ${pend.length ? pend.map((p) => `<button type="button" class="pendencia" data-ir="controles" data-controle="${p.tipo}"><div><strong>${esc(p.titulo)}</strong><span>${esc(p.sub)}</span></div><svg><use href="#i-seta"/></svg></button>`).join('') : '<div class="pendencia ok"><div><strong>Tudo em dia</strong><span>Temperaturas e checklists de hoje registrados.</span></div></div>'}
-    <h2 class="subtitulo">Perdas no mês</h2>
-    <div class="perdas"><strong>${perdas.valor ? moeda(perdas.valor) : `${perdas.n} ${perdas.n === 1 ? 'descarte' : 'descartes'}`}</strong><span>${perdas.n} ${perdas.n === 1 ? 'item jogado fora' : 'itens jogados fora'}${perdas.kg ? ` · ${fmtKg(perdas.kg)}` : ''}${perdas.valor ? '' : ' · informe o custo por kg nos produtos para ver em reais'}</span></div>
-    <h2 class="subtitulo">Últimas etiquetas</h2>
-    ${recentes.length ? `<div class="lista">${recentes.map(itemEtiqueta).join('')}</div>` : '<div class="vazio"><p class="vazio-titulo">Nenhuma etiqueta ainda</p><p>Toque em Etiquetar, escolha o produto e imprima.</p></div>'}`;
+    <h2 class="secao">Perdas no mês</h2>
+    <button type="button" class="cartao-linha" data-mais="relatorios"><img src="${T3('wastebasket')}" alt=""><div><strong>${perdas.valor ? moeda(perdas.valor) : `${perdas.n} ${perdas.n === 1 ? 'descarte' : 'descartes'}`}</strong><span>${perdas.n} ${perdas.n === 1 ? 'item jogado fora' : 'itens jogados fora'}${perdas.kg ? ` · ${fmtKg(perdas.kg)}` : ''}</span></div>${icone('i-seta')}</button>
+    <h2 class="secao">Últimas etiquetas ${recentes.length ? '<button type="button" data-ir="validades">Ver todas</button>' : ''}</h2>
+    ${recentes.length ? `<div class="lista">${recentes.map(itemEtiqueta).join('')}</div>` : '<div class="vazio"><p class="vazio-titulo">Nenhuma etiqueta ainda</p><p>Toque no botão azul do meio, escolha o produto e imprima.</p></div>'}`;
 }
 
 // ================================================================ etiquetar
@@ -346,7 +360,7 @@ function renderEtiquetar() {
   g.innerHTML = lista.map((p) => {
     const ks = ['resfriado', 'congelado', 'ambiente'].filter((k) => p.regras?.[k]);
     const prazo = ks.map((k) => `<span class="pz" title="${CONSERVACOES[k].nome}">${icone('c-' + k, 'ic-c')}${fmtRegra(p.regras[k])}</span>`).join('<i class="sep"></i>');
-    return `<div class="linha-produto ${ks[0] || ''}"><span class="lp-cat">${icone(ICONE_CAT[p.categoria] || 'k-outros')}</span><button type="button" class="lp-toque" data-produto="${p.id}"><span class="lp-nome">${esc(p.nome)}</span><span class="lp-prazo">${prazo}</span></button><button type="button" class="rapido" data-rapido="${p.id}" aria-label="Imprimir etiqueta de ${esc(p.nome)} agora"><svg><use href="#i-impressora"/></svg></button></div>`;
+    return `<div class="linha-produto ${ks[0] || ''}"><span class="lp-cat"><img src="${emojiDe(p)}" alt="" loading="lazy"></span><button type="button" class="lp-toque" data-produto="${p.id}"><span class="lp-nome">${esc(p.nome)}</span><span class="lp-prazo">${prazo}</span></button><button type="button" class="rapido" data-rapido="${p.id}" aria-label="Imprimir etiqueta de ${esc(p.nome)} agora"><svg><use href="#i-impressora"/></svg></button></div>`;
   }).join('')
     || `<p class="sem-resultado">Nenhum produto com esse nome. <button type="button" class="link" data-acao="novo-produto" data-nome="${esc($('#busca').value.trim())}">Cadastrar</button></p>`;
 }
@@ -494,7 +508,8 @@ function renderListaVal() {
   const grupos = { vencido: [], hoje: [], amanha: [], depois: [] };
   for (const e of lista) grupos[situacao(e, agora)].push(e);
   const nomes = { vencido: 'Vencidos: tirar de uso', hoje: 'Vence hoje', amanha: 'Vence amanhã', depois: 'Próximos dias' };
-  el.innerHTML = Object.entries(grupos).filter(([, v]) => v.length).map(([k, v]) => {
+  const curtos = { vencido: 'Vencidos', hoje: 'Hoje', amanha: 'Amanhã', depois: 'Depois' };
+  el.innerHTML = `<div class="status-cards">${Object.keys(grupos).map((k) => `<div class="status-card ${k}"><span>${curtos[k]}</span><strong>${grupos[k].length}</strong></div>`).join('')}</div>` + Object.entries(grupos).filter(([, v]) => v.length).map(([k, v]) => {
     v.sort((a, b) => a.vence.localeCompare(b.vence));
     return `<h2 class="grupo-titulo ${k}">${nomes[k]} · ${v.length}</h2><div class="lista">${v.map(itemEtiqueta).join('')}</div>`;
   }).join('');
