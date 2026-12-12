@@ -377,3 +377,5 @@ body.com-folha .aviso { bottom: calc(96px + var(--seg-baixo)); }
   .regra { grid-template-columns: 1fr 80px 96px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.marca { overflow: hidden; }
+@media (max-width: 560px) { .topo:has(#btnUsuario:not([hidden])) .marca-app { display: none; } }

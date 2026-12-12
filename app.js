@@ -2,6 +2,7 @@ import { db, novoId, novoCodigo, normal, soData, deISOData, paraISOData, paraLoc
 import { TAMANHOS, desenhar, desenharTeste, paraBits, pintarBits, fazerQR } from './etiqueta.js';
 import { impressora, montarBytes, viaRawBT, viaSistema, juntar } from './impressora.js';
 import { ligarLeitor } from './leitor.js';
+import { carregarDemonstracao } from './demo.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -283,6 +284,7 @@ function renderInicio() {
   const u = usuario();
   const recentes = [...db.etiquetas].sort((a, b) => String(b.impressoEm).localeCompare(String(a.impressoEm))).slice(0, 5);
   $('#aba-inicio').innerHTML = `
+    ${cfg().demo ? '<p class="tag azul" style="margin:12px 0 0">Modo demonstração · dados de exemplo</p>' : ''}
     <div class="saudacao"><h1>${saudacao()}${u ? `, ${esc(primeiroNome(u.nome))}` : ''}</h1><p>${esc(cfg().estab.nome || 'Porto Etiquetas')} · ${agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
     <div class="kpis">
       <button type="button" class="kpi ${vencidos ? 'vermelho' : ''}" data-ir="validades"><strong>${vencidos}</strong><span>${vencidos === 1 ? 'vencido em uso' : 'vencidos em uso'}</span></button>
@@ -640,11 +642,12 @@ function renderMais() {
     ${it('estab', 'i-loja', 'Estabelecimento', cfg().estab.nome || 'Nome, CNPJ e endereço')}
     ${it('copia', 'i-nuvem', 'Cópia de segurança', 'Levar os dados para outro aparelho')}
     ${it('ajuda', 'i-ajuda', 'Ajuda e normas', 'Como usar, Anvisa e suporte da Porto')}
+    ${it('demo', 'i-inicio', 'Demonstração', cfg().demo ? 'Dados de exemplo ligados · apagar' : 'Encher o app com uma semana de uso para mostrar')}
     <p class="rodape">Porto Etiquetas · versão 2 · Porto Balanças · suporte (51) 3095-3007<br>Feito pela <a href="https://anvilmarketing.com.br" target="_blank" rel="noopener">Anvil</a></p>`;
 }
 function pedirGerente() { aviso('Só gerente mexe nisso. Troque o usuário.', { rotulo: 'Trocar', fn: escolherUsuario }); }
 const telasMais = {
-  produtos: telaProdutos, relatorios: telaRelatorios, equipe: telaEquipe, impressora: telaImpressora, etiqueta: telaEtiqueta, estab: telaEstab, copia: telaCopia, ajuda: telaAjuda,
+  demo: telaDemo, produtos: telaProdutos, relatorios: telaRelatorios, equipe: telaEquipe, impressora: telaImpressora, etiqueta: telaEtiqueta, estab: telaEstab, copia: telaCopia, ajuda: telaAjuda,
 };
 const precisaGerente = new Set(['equipe', 'impressora', 'etiqueta', 'estab', 'copia']);
 
@@ -882,6 +885,18 @@ function telaCopia() {
     if (!arq) return;
     try { db.restaurar(JSON.parse(await arq.text())); fecharFolhas(); renderAba(); aviso(`Cópia restaurada: ${db.produtos.length} produtos e ${db.etiquetas.length} etiquetas`); } catch { aviso('Esse arquivo não é uma cópia deste app.'); }
   });
+}
+function apagarTudo() {
+  for (const k of Object.keys(localStorage)) if (k.startsWith('etq2.')) localStorage.removeItem(k);
+  location.replace(location.pathname);
+}
+function telaDemo() {
+  const el = abrirFolha({ titulo: 'Demonstração', sobre: 'Para mostrar ao cliente', corpo: `<div class="bloco"><p class="dica">Carrega uma semana de uso de um restaurante: etiquetas em uso e vencendo, temperaturas com 2 fora da faixa, checklists, recebimentos e perdas em reais. Os dados atuais deste aparelho são trocados pelos de exemplo.</p><button type="button" class="btn btn-pri" id="demoCarregar">Carregar demonstração</button></div>
+    <div class="bloco"><p class="dica">Apaga tudo deste aparelho (produtos, etiquetas, controles e ajustes) e volta para a tela de boas-vindas.</p><button type="button" class="btn btn-perigo" id="demoApagar">Apagar tudo e começar do zero</button></div>
+    <p class="dica">Link que já abre com a demonstração num aparelho novo: ${esc(location.origin)}/?demo</p>` });
+  $('#demoCarregar', el).addEventListener('click', () => { carregarDemonstracao(); db.cfg.demo = true; db.salvar('cfg'); fecharFolhas(); irPara('inicio'); aviso('Demonstração carregada'); });
+  let certeza = false;
+  $('#demoApagar', el).addEventListener('click', (ev) => { if (!certeza) { certeza = true; ev.currentTarget.textContent = 'Toque de novo para apagar tudo'; return; } apagarTudo(); });
 }
 function telaAjuda() {
   abrirFolha({ titulo: 'Ajuda e normas', corpo: `<div class="bloco ajuda">
@@ -1167,6 +1182,10 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // ================================================================ início
 impressora.aoMudar = () => { atualizarTopo(); atualizarListasAbertas(); };
 carregarLogo(() => renderAba());
+if (new URLSearchParams(location.search).has('demo')) {
+  if (!db.etiquetas.length) { carregarDemonstracao(); db.cfg.demo = true; db.salvar('cfg'); }
+  history.replaceState(null, '', location.pathname);
+}
 irPara('inicio');
 if (!cfg().configurado && !db.produtos.length) boasVindas();
 if (cfg().imp.id && impressora.temBluetooth()) impressora.lembrar(cfg().imp.id).then(atualizarTopo);
