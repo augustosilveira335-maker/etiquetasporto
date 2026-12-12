@@ -19,6 +19,20 @@ const MODELOS = {
   'mtp3-cupom': { ling: 'escpos', papel: 80, tamanho: 'c80', avanco: 12, gsff: false },
   'mtp3-etiqueta': { ling: 'tspl', papel: 80, tamanho: '50x40', gap: 2, avanco: 0 },
 };
+const ICONE_CAT = { 'Frios e embutidos': 'k-frios', 'Laticínios': 'k-laticinios', 'Carnes': 'k-carnes', 'Aves': 'k-aves', 'Peixes': 'k-peixes', 'Preparações': 'k-preparacoes', 'Molhos': 'k-molhos', 'Conservas': 'k-conservas', 'Hortifrúti': 'k-hortifruti', 'Sobremesas': 'k-sobremesas', 'Mercearia': 'k-mercearia' };
+const icone = (id, cls = '') => `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
+// confirmação no balcão: vibra e dá um bipe curto
+let audio = null;
+function confirmar() {
+  try { navigator.vibrate?.(70); } catch { /* nada */ }
+  try {
+    audio ||= new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = 'sine'; o.frequency.value = 1320; g.gain.setValueAtTime(0.0001, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.25, audio.currentTime + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.16);
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.17);
+  } catch { /* nada */ }
+}
 function saudacao() { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
 
 db.carregar();
@@ -169,6 +183,7 @@ async function enviarBluetooth(bytes, botao, outras) {
     await garantirConexao();
     mostra('Imprimindo…');
     await impressora.enviar(bytes, { pacote: Number(cfg().imp.pacote) || 128, pausa: Number(cfg().imp.pausa) || 0, progresso: (f) => mostra(`Imprimindo ${Math.round(f * 100)}%`) });
+    confirmar();
     return true;
   } catch (e) {
     aviso(mensagemErro(e), outras ? { rotulo: 'Outras formas', fn: () => abrirOutras(outras) } : null);
@@ -266,7 +281,7 @@ function itemEtiqueta(e) {
   const st = e.baixa ? 'baixa' : situacao(e);
   const t = TIPOS[e.tipo] || TIPOS.aberto;
   const meta = [t.nome, CONSERVACOES[e.conservacao]?.nome, e.lote && `Lote ${e.lote}`, e.peso, e.resp, `${e.qtd} ${e.qtd === 1 ? 'etiqueta' : 'etiquetas'}`].filter(Boolean).map(esc).join(' · ');
-  const direita = e.baixa ? `<span class="tag ${e.baixa.motivo === 'usado' ? 'verde' : 'vermelho'}">${esc(MOTIVOS[e.baixa.motivo] || 'Baixa')}</span>` : `<span class="vence ${st}">${esc(textoVence(e))}</span>`;
+  const direita = e.baixa ? `<span class="tag ${e.baixa.motivo === 'usado' ? 'verde' : 'vermelho'}">${esc(MOTIVOS[e.baixa.motivo] || 'Baixa')}</span>` : `<span class="vence ${st}"><b class="dia dia-${venceDe(e).getDay()}">${esc(textoVence(e).slice(0, 3))}</b>${esc(textoVence(e).slice(4))}</span>`;
   const acoes = e.baixa
     ? `<button type="button" class="btn btn-sec btn-p" data-desfazer="${e.id}">Voltar para em uso</button>`
     : `<button type="button" class="btn btn-sec btn-p" data-usado="${e.id}"><svg class="ic"><use href="#i-check"/></svg>Usado</button><button type="button" class="btn btn-sec btn-p" data-descartar="${e.id}"><svg class="ic"><use href="#i-lixo"/></svg>Descartar</button><button type="button" class="btn btn-sec btn-p" data-reimprimir="${e.id}">Reimprimir</button>`;
@@ -330,8 +345,8 @@ function renderEtiquetar() {
   }
   g.innerHTML = lista.map((p) => {
     const ks = ['resfriado', 'congelado', 'ambiente'].filter((k) => p.regras?.[k]);
-    const prazo = ks.map((k) => `${CONSERVACOES[k].nome} ${fmtRegra(p.regras[k])}`).join(' · ');
-    return `<div class="linha-produto ${ks[0] || ''}"><button type="button" class="lp-toque" data-produto="${p.id}"><span class="lp-nome">${esc(p.nome)}</span><span class="lp-prazo">${esc(prazo)}</span></button><button type="button" class="rapido" data-rapido="${p.id}" aria-label="Imprimir etiqueta de ${esc(p.nome)} agora"><svg><use href="#i-impressora"/></svg></button></div>`;
+    const prazo = ks.map((k) => `<span class="pz" title="${CONSERVACOES[k].nome}">${icone('c-' + k, 'ic-c')}${fmtRegra(p.regras[k])}</span>`).join('<i class="sep"></i>');
+    return `<div class="linha-produto ${ks[0] || ''}"><span class="lp-cat">${icone(ICONE_CAT[p.categoria] || 'k-outros')}</span><button type="button" class="lp-toque" data-produto="${p.id}"><span class="lp-nome">${esc(p.nome)}</span><span class="lp-prazo">${prazo}</span></button><button type="button" class="rapido" data-rapido="${p.id}" aria-label="Imprimir etiqueta de ${esc(p.nome)} agora"><svg><use href="#i-impressora"/></svg></button></div>`;
   }).join('')
     || `<p class="sem-resultado">Nenhum produto com esse nome. <button type="button" class="link" data-acao="novo-produto" data-nome="${esc($('#busca').value.trim())}">Cadastrar</button></p>`;
 }
