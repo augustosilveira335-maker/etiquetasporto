@@ -79,11 +79,15 @@ export const impressora = {
     }
     const c = this.carac;
     const semResposta = c.properties.writeWithoutResponse && typeof c.writeValueWithoutResponse === 'function';
+    const inicio = performance.now();
     for (let i = 0; i < bytes.length; i += pacote) {
       const parte = bytes.slice(i, i + pacote);
       if (semResposta) {
+        if (pausa) {
+          const falta = inicio + (i / pacote) * pausa - performance.now();
+          if (falta > 0) await espera(falta);
+        }
         await c.writeValueWithoutResponse(parte);
-        if (pausa) await espera(pausa);
       } else if (typeof c.writeValueWithResponse === 'function') await c.writeValueWithResponse(parte);
       else await c.writeValue(parte);
       progresso?.(Math.min(1, (i + pacote) / bytes.length));
@@ -227,6 +231,24 @@ function recortar(bits, bpr, caixa, esquerda = caixa.esquerda) {
   }
   return { dados, largura, altura, x: esquerda * 8, y: caixa.cima };
 }
+function faixasUsadas(bits, bpr, caixa) {
+  const faixas = [];
+  if (!caixa) return faixas;
+  let faixa = null;
+  for (let l = caixa.cima; l <= caixa.baixo; l++) {
+    const linha = caixaUsada(bits.subarray(l * bpr, (l + 1) * bpr), bpr, 1);
+    if (!linha) continue;
+    if (!faixa || l - faixa.baixo > 3) {
+      faixa = { ...linha, cima: l, baixo: l };
+      faixas.push(faixa);
+    } else {
+      faixa.baixo = l;
+      faixa.esquerda = Math.min(faixa.esquerda, linha.esquerda);
+      faixa.direita = Math.max(faixa.direita, linha.direita);
+    }
+  }
+  return faixas;
+}
 function avancar(partes, pontos) {
   for (let r = pontos; r > 0; r -= 255) partes.push(new Uint8Array([0x1b, 0x4a, Math.min(255, r)]));
 }
@@ -244,19 +266,23 @@ export function montarBytes(img, op) {
   const largura = Math.min(Math.ceil((x + W) / 8), limite);
   const raster = x || y || largura !== bpr ? deslocar(img, x, y, largura) : bits;
   const caixa = caixaUsada(raster, largura, H);
-  const corte = caixa ? recortar(raster, largura, caixa, escpos ? 0 : caixa.esquerda) : null;
+  const caixas = escpos || op.ling === 'tspl' ? faixasUsadas(raster, largura, caixa) : [];
+  const faixas = caixas.map((f) => recortar(raster, largura, f, escpos ? 0 : f.esquerda));
   if (op.ling === 'tspl') {
     // TSPL: no BITMAP o bit 0 imprime preto; por isso inverte (dá para desligar nos ajustes)
-    const dados = corte ? (op.inverter ? corte.dados.map((b) => ~b & 0xff) : corte.dados) : new Uint8Array();
     const larguraMm = x > 0 ? op.cabecaMm : op.wmm;
     const offset = avanco > 0 && op.gap > 0 ? `OFFSET ${Number(avanco.toFixed(3))} mm\r\n` : '';
     const feed = avanco > 0 && op.gap === 0 ? `FEED ${pontos}\r\n` : '';
-    return juntar([
-      ascii(`SIZE ${larguraMm} mm,${op.hmm} mm\r\nGAP ${op.gap} mm,0 mm\r\nDIRECTION 1,0\r\nREFERENCE 0,0\r\nDENSITY ${op.densidade}\r\n${offset}CLS\r\n${corte ? `BITMAP ${corte.x},${corte.y},${corte.largura},${corte.altura},0,` : ''}`),
-      dados,
-      ascii(`\r\nPRINT ${copias},1\r\n${feed}`),
-    ]);
+    const partes = [ascii(`SIZE ${larguraMm} mm,${op.hmm} mm\r\nGAP ${op.gap} mm,0 mm\r\nDIRECTION 1,0\r\nREFERENCE 0,0\r\nDENSITY ${op.densidade}\r\n${offset}CLS\r\n`)];
+    for (const faixa of faixas) {
+      partes.push(ascii(`BITMAP ${faixa.x},${faixa.y},${faixa.largura},${faixa.altura},0,`));
+      partes.push(op.inverter ? faixa.dados.map((b) => ~b & 0xff) : faixa.dados);
+      partes.push(ascii('\r\n'));
+    }
+    partes.push(ascii(`${faixas.length ? '' : '\r\n'}PRINT ${copias},1\r\n${feed}`));
+    return juntar(partes);
   }
+  const corte = caixa && !escpos ? recortar(raster, largura, caixa) : null;
   if (op.ling === 'zpl') {
     const imagem = corte ? `^FO${corte.x},${corte.y}^GFA,${corte.dados.length},${corte.dados.length},${corte.largura},${hex(corte.dados)}^FS` : '';
     return ascii(`^XA^PW${x + W}^LL${H + pontos}^LH0,0${imagem}^PQ${copias}^XZ\r\n`);
@@ -269,13 +295,15 @@ export function montarBytes(img, op) {
   const partes = [];
   for (let k = 0; k < copias; k++) {
     partes.push(new Uint8Array([0x1b, 0x40]));
-    if (corte) {
-      avancar(partes, corte.y);
-      for (let y0 = 0; y0 < corte.altura; y0 += 255) {
-        const h = Math.min(255, corte.altura - y0), w = corte.largura;
+    let linha = 0;
+    for (const faixa of faixas) {
+      avancar(partes, faixa.y - linha);
+      for (let y0 = 0; y0 < faixa.altura; y0 += 255) {
+        const h = Math.min(255, faixa.altura - y0), w = faixa.largura;
         partes.push(new Uint8Array([0x1d, 0x76, 0x30, 0x00, w & 0xff, w >> 8, h & 0xff, h >> 8]));
-        partes.push(corte.dados.subarray(y0 * w, (y0 + h) * w));
+        partes.push(faixa.dados.subarray(y0 * w, (y0 + h) * w));
       }
+      linha = faixa.y + faixa.altura;
     }
     if (op.gsff) partes.push(new Uint8Array([0x1d, 0x0c]));
     else avancar(partes, (caixa ? H - caixa.baixo - 1 : H) + pontos);
@@ -310,3 +338,5 @@ export async function viaSistema(urls, wmm, hmm, avancoMm = 0) {
   })));
   window.print();
 }
+
+// Faixas separam 3 ou mais linhas brancas; os avanços e as posições preservam cada ponto.
