@@ -1,4 +1,5 @@
 import { db, novoId, novoCodigo, normal, soData, deISOData, paraISOData, paraLocalDT, deLocalDT, diasEntre, diaSemana, dataCurta, dataHoraCurta, horaCurta, fmtRegra, CONSERVACOES, TIPOS, modosDe, calcular, venceDe, textoVence, situacao, relativo, ativas, maisAntigas, gerarLote, linkEtiqueta, lerLinkEtiqueta, TIPOS_EQUIP, foraDaFaixa, faixaTxt, produtosDaBiblioteca, CATEGORIAS, quandoFalharGravar, TIPOS_ETIQUETAR, ALERGENICOS } from './dados.js';
+import { FUSOS, fusoAtual, partes, somarDias, fimDoDia, inicioDoMes, horaDoDia, anoDe, diaSemanaLongo, dataPorExtenso } from './dados.js';
 import { TAMANHOS, desenhar, desenharTeste, paraBits, pintarBits, fazerQR, colocarNaCabeca } from './etiqueta.js';
 import { impressora, montarBytes, viaRawBT, viaSistema, juntar } from './impressora.js';
 import { ligarLeitor } from './leitor.js';
@@ -34,13 +35,75 @@ function confirmar() {
     o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.17);
   } catch { /* nada */ }
 }
-function saudacao() { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
+function saudacao() { const h = horaDoDia(new Date()); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
 
 db.carregar();
 quandoFalharGravar(() => aviso('Não consegui salvar neste aparelho (memória cheia?).'));
 const cfg = () => db.cfg;
 const usuario = () => db.equipe.find((m) => m.id === cfg().usuario) || null;
 const podeGerenciar = () => !cfg().equipeTrava || !db.equipe.some((m) => m.papel === 'gerente') || usuario()?.papel === 'gerente';
+
+// ================================================================ data e hora
+let relogio = null, ultimaConferencia = -Infinity, conferindo = null;
+function nomeFuso() {
+  const f = fusoAtual();
+  return f === 'America/Manaus' ? 'Manaus' : FUSOS.find(([v]) => v === f)?.[1].split(' (')[0] || f;
+}
+function utcCurto(min) {
+  const n = Math.abs(min), h = Math.floor(n / 60), m = n % 60;
+  return `UTC${min < 0 ? '−' : '+'}${h}${m ? ':' + String(m).padStart(2, '0') : ''}`;
+}
+function deslocamentoFuso(d) {
+  const p = partes(d);
+  return Math.round((Date.UTC(p.a, p.m - 1, p.d, p.h, p.mi, p.s) - d.getTime()) / 6e4);
+}
+function diferencaRelogio() {
+  // O tempo decorrido não depende de mudanças no relógio do aparelho.
+  return relogio ? relogio.diferenca + Date.now() - relogio.aparelho - (performance.now() - relogio.tempo) : 0;
+}
+function atrasoRelogio() {
+  const dif = diferencaRelogio();
+  if (Math.abs(dif) <= 5 * 6e4) return '';
+  const min = Math.round(Math.abs(dif) / 6e4), h = Math.floor(min / 60), m = min % 60;
+  const tempo = min >= 1440 ? `${Math.floor(min / 1440)} ${min < 2880 ? 'dia' : 'dias'}` : h ? `${h} h${m ? ` ${m} min` : ''}` : `${min} min`;
+  return `${tempo} ${dif > 0 ? 'adiantado' : 'atrasado'}`;
+}
+function fraseRelogio() {
+  const atraso = atrasoRelogio();
+  return atraso ? `O relógio do tablet está ${atraso}. Acerte a data e a hora do aparelho antes de etiquetar.` : '';
+}
+function dicaHora() {
+  const frase = fraseRelogio();
+  return `Hora de ${esc(nomeFuso())}${frase ? `<br><strong class="erro">${esc(frase)}</strong>` : ''}`;
+}
+function atualizarAvisoHora() {
+  const agora = new Date(), aparelho = -agora.getTimezoneOffset();
+  const frases = [];
+  const doBrasil = /^(America\/(Sao_Paulo|Araguaina|Bahia|Belem|Boa_Vista|Campo_Grande|Cuiaba|Eirunepe|Fortaleza|Maceio|Manaus|Noronha|Porto_Velho|Recife|Rio_Branco|Santarem)|Brazil\/)/.test(Intl.DateTimeFormat().resolvedOptions().timeZone || '');
+  if (aparelho !== deslocamentoFuso(agora)) frases.push(`O tablet está com fuso ${doBrasil ? 'de outro estado' : 'de outro país'} (${utcCurto(aparelho)}). As etiquetas usam a hora de ${nomeFuso()}: ${horaCurta(agora)}.`);
+  if (fraseRelogio()) frases.push(fraseRelogio());
+  const el = $('#avisoHora');
+  el.hidden = !frases.length;
+  el.innerHTML = frases.length ? `${icone('i-alerta')}<span>${frases.map(esc).join('<br>')}</span><button type="button" data-mais="hora">Ver</button>` : '';
+  $$('[data-dica-hora]').forEach((p) => { p.innerHTML = dicaHora(); });
+  for (const f of pilha) f.el.__hora?.();
+}
+async function verificarRelogio(forcar = false) {
+  if (conferindo) return conferindo;
+  if (!navigator.onLine) { relogio = null; atualizarAvisoHora(); return; }
+  if (!forcar && performance.now() - ultimaConferencia < 10 * 6e4) return;
+  ultimaConferencia = performance.now();
+  conferindo = (async () => {
+    try {
+      const inicio = performance.now();
+      const resposta = await fetch(`./manifest.webmanifest?relogio=${Date.now()}`, { method: 'HEAD', cache: 'no-store' });
+      const tempo = performance.now(), agora = Date.now();
+      const servidor = Date.parse(resposta.headers.get('Date'));
+      relogio = navigator.onLine && resposta.ok && Number.isFinite(servidor) ? { diferenca: agora - (servidor + (tempo - inicio) / 2), aparelho: agora, tempo, em: new Date(servidor + (tempo - inicio) / 2) } : null;
+    } catch { relogio = null; }
+  })();
+  try { await conferindo; } finally { conferindo = null; atualizarAvisoHora(); }
+}
 
 // ================================================================ aviso
 let tAviso;
@@ -267,6 +330,7 @@ function atualizarTopo() {
   const p = pendencias().length;
   $('#seloControles').hidden = !p;
   $('#seloControles').textContent = String(p);
+  atualizarAvisoHora();
 }
 function pendencias() {
   const agora = new Date();
@@ -335,8 +399,7 @@ function renderInicio() {
   const cont = (st) => at.filter((e) => situacao(e, agora) === st).length;
   const vencidos = cont('vencido'), hoje = cont('hoje'), amanha = cont('amanha');
   const semana = Array.from({ length: 7 }, (_, i) => {
-    const dia = new Date(agora);
-    dia.setDate(dia.getDate() - 6 + i);
+    const dia = somarDias(agora, -6 + i);
     return { dia, total: 0 };
   });
   for (const e of db.etiquetas) {
@@ -349,14 +412,14 @@ function renderInicio() {
   const pend = pendencias();
   const pTemp = pend.find((p) => p.tipo === 'temperaturas');
   const pCheck = pend.filter((p) => p.tipo === 'checklists');
-  const perdas = perdasNoPeriodo(new Date(agora.getFullYear(), agora.getMonth(), 1), agora);
+  const perdas = perdasNoPeriodo(inicioDoMes(agora), agora);
   const u = usuario();
   const recentes = [...db.etiquetas].sort((a, b) => String(b.impressoEm).localeCompare(String(a.impressoEm))).slice(0, 4);
   const rotina = (simbolo, titulo, detalhe, destino) => `
     <button type="button" class="rotina" ${destino}>
       ${icone(simbolo)}<span><strong>${titulo}</strong><small>${esc(detalhe)}</small></span>${icone('i-seta-diag')}
     </button>`;
-  const data = agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const data = dataPorExtenso(agora, { weekday: 'long', day: 'numeric', month: 'long' });
   const periodos = [
     ['vencido', vencidos, vencidos === 1 ? 'Vencido' : 'Vencidos'],
     ['hoje', hoje, hoje === 1 ? 'Vence hoje' : 'Vencem hoje'],
@@ -388,7 +451,7 @@ function renderInicio() {
         <span class="legenda">Últimos 7 dias</span>
         <div class="barras">${semana.map(({dia, total}) => `
           <div><b>${total}</b><i style="height:${total / maximo * 64}px"></i>
-          <span>${dia.toLocaleDateString('pt-BR', {weekday:'short'}).slice(0, 3)}</span></div>`).join('')}
+          <span>${dataPorExtenso(dia, { weekday: 'short' }).slice(0, 3)}</span></div>`).join('')}
         </div>
       </div>
     </section>
@@ -482,6 +545,7 @@ function abrirNovaEtiqueta(p) {
     <div class="segmento" id="etqTipo" role="group" aria-label="Tipo de etiqueta">${TIPOS_ETIQUETAR.map((k) => `<button type="button" data-tipo="${k}" aria-pressed="${k === tipo}">${TIPOS[k].nome}</button>`).join('')}</div>
     <fieldset class="campo"><legend>Como vai ser guardado</legend><div class="opcoes" id="etqConserv"></div></fieldset>
     <label class="campo"><span id="rotQuando">Aberto em</span><input id="etqManip" type="datetime-local"></label>
+    <p class="dica" data-dica-hora>${dicaHora()}</p>
     <label class="campo" id="campoOriginal"><span>Validade da embalagem <em>se vencer antes, vale ela</em></span><input id="etqOriginal" type="date"></label>
     <details class="bloco avancado" id="etqMais"><summary>Lote, peso e mais detalhes</summary>
     <div class="duas">
@@ -550,8 +614,8 @@ function atualizarEtiqueta(el) {
   if (vencido) box.innerHTML = `<span class="r-rotulo">Atenção</span><span class="r-data">Produto vencido</span><span class="r-sub">A validade da embalagem (${dataCurta(r.original)}) já passou. Não use e não etiquete.</span>`;
   else {
     const v = r.vence;
-    const sub = r.porOriginal ? `${v.toLocaleDateString('pt-BR', { weekday: 'long' })} · vale a data da embalagem, que vence antes de ${fmtRegra(r.regra)}` : `${v.toLocaleDateString('pt-BR', { weekday: 'long' })} · ${fmtRegra(r.regra)} · ${relativo(reg)}`;
-    box.innerHTML = `<span class="r-rotulo">${rot}</span><span class="r-data">${dataCurta(v).slice(0, 6)}${v.getFullYear()}${r.unidade === 'h' ? ` às ${horaCurta(v)}` : ''}</span><span class="r-sub">${esc(sub)}</span>`;
+    const sub = r.porOriginal ? `${diaSemanaLongo(v)} · vale a data da embalagem, que vence antes de ${fmtRegra(r.regra)}` : `${diaSemanaLongo(v)} · ${fmtRegra(r.regra)} · ${relativo(reg)}`;
+    box.innerHTML = `<span class="r-rotulo">${rot}</span><span class="r-data">${dataCurta(v).slice(0, 6)}${anoDe(v)}${r.unidade === 'h' ? ` às ${horaCurta(v)}` : ''}</span><span class="r-sub">${esc(sub)}</span>`;
   }
   const antes = ['aberto', 'preparado'].includes(rasc.tipo) ? ativas().filter((e) => e.produtoId === r.p.id).sort((a, b) => a.vence.localeCompare(b.vence)) : [];
   $('#etqPvps', el).innerHTML = antes.length ? `<div class="aviso-pvps"><svg><use href="#i-alerta"/></svg><div>Já ${antes.length === 1 ? 'tem 1 etiqueta' : `tem ${antes.length} etiquetas`} de <b>${esc(r.p.nome)}</b> em uso. A mais antiga vence <b>${esc(textoVence(antes[0]))}</b>${antes[0].lote ? ` (lote ${esc(antes[0].lote)})` : ''}: use ela primeiro.</div></div>` : '';
@@ -784,6 +848,7 @@ function renderMais() {
     ${it('impressora', 'i-impressora', 'Impressora', impressora.conectada() ? `${impressora.nome} conectada` : 'Conectar e testar')}
     ${it('etiqueta', 'i-etiqueta', 'Etiqueta', `${TAMANHOS[cfg().imp.tamanho]?.nome || ''} · o que sai impresso`)}
     ${it('estab', 'i-loja', 'Estabelecimento', cfg().estab.nome || 'Nome, CNPJ e endereço')}
+    ${it('hora', 'i-calendario', 'Data e hora', `${esc(nomeFuso())} · confira se o relógio está certo`)}
     ${it('copia', 'i-nuvem', 'Cópia de segurança', 'Levar os dados para outro aparelho')}
     ${it('ajuda', 'i-ajuda', 'Ajuda e normas', 'Como usar, Anvisa e suporte da Porto')}
     ${it('demo', 'i-inicio', 'Demonstração', cfg().demo ? 'Dados de exemplo ligados · apagar' : 'Encher o app com uma semana de uso para mostrar')}
@@ -791,9 +856,40 @@ function renderMais() {
 }
 function pedirGerente() { aviso('Só gerente mexe nisso. Troque o usuário.', { rotulo: 'Trocar', fn: escolherUsuario }); }
 const telasMais = {
-  demo: telaDemo, produtos: telaProdutos, relatorios: telaRelatorios, equipe: telaEquipe, impressora: telaImpressora, etiqueta: telaEtiqueta, estab: telaEstab, copia: telaCopia, ajuda: telaAjuda,
+  demo: telaDemo, produtos: telaProdutos, relatorios: telaRelatorios, equipe: telaEquipe, impressora: telaImpressora, etiqueta: telaEtiqueta, estab: telaEstab, hora: telaHora, copia: telaCopia, ajuda: telaAjuda,
 };
 const precisaGerente = new Set(['equipe', 'impressora', 'etiqueta', 'estab', 'copia']);
+
+function telaHora() {
+  const el = abrirFolha({ titulo: 'Data e hora', corpo: `
+    <label class="campo"><span>Fuso das etiquetas</span><select id="horaFuso">${FUSOS.map(([v, n]) => `<option value="${v}">${esc(n)}</option>`).join('')}</select></label>
+    <div class="detalhe"><dl><dt>Hora usada nas etiquetas</dt><dd id="horaUsada"></dd><dt>Fuso do aparelho</dt><dd id="horaAparelho"></dd><dt>Relógio</dt><dd id="horaRelogio" aria-live="polite"></dd></dl></div>
+    <button type="button" class="btn btn-sec" id="horaConferir">Conferir agora</button>
+    <p class="dica">Se o tablet veio de fora, acerte em Configurações › Data e hora › Fuso horário: Brasília.</p>` });
+  const select = $('#horaFuso', el);
+  const escolhido = cfg().fuso ?? 'America/Sao_Paulo';
+  if (!FUSOS.some(([v]) => v === escolhido)) {
+    const op = document.createElement('option');
+    op.value = escolhido; op.textContent = escolhido;
+    select.appendChild(op);
+  }
+  select.value = escolhido;
+  select.disabled = !podeGerenciar();
+  const atualizar = () => {
+    const agora = new Date();
+    $('#horaUsada', el).textContent = dataHoraCurta(agora);
+    $('#horaAparelho', el).textContent = `${Intl.DateTimeFormat().resolvedOptions().timeZone} (${utcCurto(-agora.getTimezoneOffset())})`;
+    $('#horaRelogio', el).textContent = relogio ? `conferido com a internet às ${horaCurta(relogio.em)}: ${atrasoRelogio() || 'certo'}` : 'sem internet para conferir';
+  };
+  el.__hora = atualizar;
+  atualizar();
+  select.addEventListener('change', () => { cfg().fuso = select.value; db.salvar('cfg'); renderAba(); atualizar(); });
+  $('#horaConferir', el).addEventListener('click', async (ev) => {
+    const b = ev.currentTarget;
+    b.disabled = true;
+    try { await verificarRelogio(true); atualizar(); } finally { b.disabled = false; }
+  });
+}
 
 function telaProdutos() {
   const el = abrirFolha({ titulo: 'Produtos', sobre: 'Prazos de validade', corpo: `
@@ -990,8 +1086,8 @@ function telaEtiqueta() {
     <div class="previa"><canvas id="etPrevia" aria-label="Exemplo de etiqueta"></canvas></div>` });
   const exemplo = () => {
     const agora = new Date();
-    const v = new Date(agora); v.setDate(v.getDate() + 3); v.setHours(23, 59, 0, 0);
-    desenharPrevia($('#etPrevia', el), { codigo: 'exemplo1', tipo: 'aberto', nome: 'Salsicha', conservacao: 'resfriado', obs: 'Contém glúten', manip: agora.toISOString(), original: paraISOData(new Date(agora.getTime() + 20 * 864e5)), vence: v.toISOString(), unidade: 'd', lote: 'L2389', peso: '500 g', marca: 'Perdigão', sif: '1234', local: 'Geladeira 1', alergenicos: ['Soja'], resp: usuario()?.nome || 'Maria', qtd: 1 });
+    const v = fimDoDia(somarDias(agora, 3));
+    desenharPrevia($('#etPrevia', el), { codigo: 'exemplo1', tipo: 'aberto', nome: 'Salsicha', conservacao: 'resfriado', obs: 'Contém glúten', manip: agora.toISOString(), original: paraISOData(somarDias(agora, 20)), vence: v.toISOString(), unidade: 'd', lote: 'L2389', peso: '500 g', marca: 'Perdigão', sif: '1234', local: 'Geladeira 1', alergenicos: ['Soja'], resp: usuario()?.nome || 'Maria', qtd: 1 });
   };
   el.__ajustes = () => {
     $('#etTam', el).value = i.tamanho;
@@ -1094,7 +1190,7 @@ function telaRelatorios() {
     <div class="bloco"><h2>Baixar</h2><button type="button" class="btn btn-pri" id="relPdf">Relatório para a vigilância (PDF)</button><div class="linha-botoes"><button type="button" class="btn btn-sec btn-p" data-csv="etiquetas">Planilha de etiquetas</button><button type="button" class="btn btn-sec btn-p" data-csv="perdas">Planilha de perdas</button><button type="button" class="btn btn-sec btn-p" data-csv="temperaturas">Planilha de temperaturas</button><button type="button" class="btn btn-sec btn-p" data-csv="checklists">Planilha de checklists</button><button type="button" class="btn btn-sec btn-p" data-csv="recebimentos">Planilha de recebimentos</button></div></div>` });
   const periodo = () => {
     const fim = new Date();
-    const ini = per === 'mes' ? new Date(fim.getFullYear(), fim.getMonth(), 1) : soData(new Date(fim.getTime() - (per || 0) * 864e5));
+    const ini = per === 'mes' ? inicioDoMes(fim) : soData(somarDias(fim, -(per || 0)));
     return { ini, fim };
   };
   const dados = () => {
@@ -1267,7 +1363,7 @@ function abrirRecebimento() {
     const fora = temp !== null && ((cons === 'resfriado' && temp > 7) || (cons === 'congelado' && temp > -12));
     const rec = { id: novoId(), em: new Date().toISOString(), produtoId: p.id, nome: p.nome, fornecedor: $('#rcForn', el).value.trim(), nf: $('#rcNF', el).value.trim(), temp, fora, qtd: $('#rcQtd', el).value.trim(), lote: $('#rcLote', el).value.trim(), validade: val ? paraISOData(val) : '', conservacao: cons, embalagemOk: $('#rcEmb', el).checked, sifOk: $('#rcSif', el).checked, por: usuario()?.nome || cfg().ultimoResp || '' };
     if (etiquetar) {
-      const fim = new Date(val); fim.setHours(23, 59, 0, 0);
+      const fim = fimDoDia(val);
       const reg = { id: novoId(), codigo: novoCodigo(), tipo: 'recebido', produtoId: p.id, nome: p.nome, conservacao: cons, obs: p.obs || '', manip: rec.em, original: '', vence: fim.toISOString(), unidade: 'd', lote: rec.lote, peso: rec.qtd, marca: p.marca || '', sif: p.sif || '', local: '', fornecedor: rec.fornecedor, alergenicos: p.alergenicos || [], resp: rec.por, respId: usuario()?.id || '', qtd: 1, impressoEm: '', baixa: null };
       if (!(await imprimirRegistro(reg, 1, 'bluetooth', botao))) return;
       reg.impressoEm = new Date().toISOString();
@@ -1402,7 +1498,9 @@ let trava = null;
 async function manterTela() {
   try { if (cfg().telaLigada && 'wakeLock' in navigator && document.visibilityState === 'visible') trava = await navigator.wakeLock.request('screen'); else { await trava?.release(); trava = null; } } catch { /* nada */ }
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { manterTela(); renderAba(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { manterTela(); renderAba(); verificarRelogio(); } });
+window.addEventListener('online', () => verificarRelogio());
+window.addEventListener('offline', () => { relogio = null; atualizarAvisoHora(); });
 
 // ================================================================ início
 impressora.aoMudar = () => { atualizarTopo(); atualizarListasAbertas(); };
@@ -1416,5 +1514,6 @@ if (!cfg().configurado && !db.produtos.length) boasVindas();
 if (cfg().imp.id && impressora.temBluetooth()) impressora.lembrar(cfg().imp.id).then(atualizarTopo);
 if (location.hash.startsWith('#e=')) { const h = location.hash; history.replaceState(null, '', location.pathname); tratarCodigo(h, false); }
 manterTela();
+verificarRelogio();
 setInterval(() => { if (!pilha.length) renderAba(); else atualizarTopo(); }, 60000);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

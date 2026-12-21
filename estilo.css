@@ -364,6 +364,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--s400); box-shado
 .ajuda p, .ajuda li { color: var(--tinta2); }
 
 /* ---------- aviso */
+.aviso-hora { position: sticky; top: calc(64px + var(--seg-topo)); z-index: 25; display: flex; align-items: center; gap: 10px; margin: 12px 0; padding: 12px; background: #fff7d6; border: 1px solid #d99b21; color: #4d350b; border-radius: 10px; font-size: 14px; }
+.aviso-hora span { flex: 1; }
+.aviso-hora button { flex: none; border: 1px solid #a66a0a; border-radius: 8px; background: #fff; color: #4d350b; padding: 8px 14px; font-weight: 600; }
+[data-dica-hora] .erro { display: block; margin-top: 6px; }
+@media screen and (min-width: 1060px) { .aviso-hora { top: 78px; } }
 .aviso { position: fixed; left: 50%; transform: translateX(-50%); z-index: 80; bottom: calc(var(--nav) + var(--seg-baixo) + 20px); width: min(560px, calc(100% - 32px)); background: rgba(17, 19, 24, .92); backdrop-filter: blur(12px); color: #fff; border-radius: 12px; padding: 14px 16px; display: flex; gap: 12px; align-items: center; justify-content: space-between; box-shadow: 0 16px 36px -14px rgba(0, 0, 0, .55); font-weight: 600; }
 .aviso button { border: 0; background: #fff; color: var(--tinta); border-radius: 999px; padding: 7px 14px; font-weight: 700; flex: none; }
 body.com-folha .aviso { bottom: calc(100px + var(--seg-baixo)); }

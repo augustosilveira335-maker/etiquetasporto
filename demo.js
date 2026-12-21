@@ -1,11 +1,11 @@
 // Modo demonstração: enche o app com uma semana de uso de um restaurante, para mostrar ao cliente.
-import { db, novoId, novoCodigo, produtosDaBiblioteca, modosDe, calcular, paraISOData, CFG0 } from './dados.js';
+import { db, novoId, novoCodigo, produtosDaBiblioteca, modosDe, calcular, paraISOData, partes, deCivil, CFG0 } from './dados.js';
 
 const CUSTOS = { 'Presunto fatiado': 42, 'Salsicha': 18, 'Queijo muçarela fatiado': 45, 'Bacon': 48, 'Carne moída': 38, 'Frango cru porcionado': 22, 'Peixe cru porcionado': 55, 'Camarão cru': 95, 'Frango desfiado': 30, 'Molho de tomate caseiro': 12, 'Creme de leite': 20, 'Arroz cozido': 6, 'Feijão cozido': 9 };
 
 export function carregarDemonstracao() {
   const agora = new Date();
-  const dia = (n, h, m = 0) => { const d = new Date(agora); d.setDate(d.getDate() + n); d.setHours(h, m, 0, 0); return d; };
+  const dia = (n, h, m = 0) => { const p = partes(agora); return deCivil(p.a, p.m, p.d + n, h, m); };
   let semente = 7;
   const sorte = () => { semente = (semente * 9301 + 49297) % 233280; return semente / 233280; };
   const cfg = structuredClone(CFG0);

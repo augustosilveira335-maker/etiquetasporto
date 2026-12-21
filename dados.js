@@ -30,6 +30,7 @@ export const CFG0 = {
   equipeTrava: false, // só gerente mexe em produtos e ajustes
   usuario: '',
   telaLigada: false,
+  fuso: 'America/Sao_Paulo',
 };
 
 export const db = {
@@ -90,18 +91,64 @@ function migrarV1(d) {
 }
 
 // ---------------------------------------------------------------- datas
-export const soData = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+export const FUSOS = [
+  ['America/Sao_Paulo', 'Brasília (maior parte do Brasil)'],
+  ['America/Manaus', 'Amazonas, MT, MS, RO, RR'],
+  ['America/Rio_Branco', 'Acre'],
+  ['America/Noronha', 'Fernando de Noronha'],
+  ['', 'Usar o fuso do aparelho'],
+];
+const formatadores = new Map();
+function formatador(fuso) {
+  if (!formatadores.has(fuso)) formatadores.set(fuso, new Intl.DateTimeFormat('en-US', { timeZone: fuso, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', weekday: 'short' }));
+  return formatadores.get(fuso);
+}
+export function fusoAtual() {
+  const fuso = db.cfg?.fuso ?? 'America/Sao_Paulo';
+  if (fuso) { try { formatador(fuso); return fuso; } catch { /* usar o aparelho */ } }
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+export function partes(d) {
+  const p = Object.fromEntries(formatador(fusoAtual()).formatToParts(d).map(({ type, value }) => [type, value]));
+  return { a: Number(p.year), m: Number(p.month), d: Number(p.day), h: Number(p.hour), mi: Number(p.minute), s: Number(p.second), ds: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday) };
+}
+const civilUTC = (p) => Date.UTC(p.a, p.m - 1, p.d, p.h, p.mi, p.s);
+function deslocamento(ms) { return civilUTC(partes(new Date(ms))) - Math.floor(ms / 1000) * 1000; }
+export function deCivil(a, m, d, h = 0, mi = 0) {
+  const civil = Date.UTC(a, m - 1, d, h, mi);
+  const o0 = deslocamento(civil);
+  let ms = civil - o0;
+  const o1 = deslocamento(ms);
+  if (o0 === o1) return new Date(ms);
+  ms -= o1 - o0;
+  const o2 = deslocamento(ms);
+  // Na hora que não existe ao adiantar o relógio, segue para a próxima hora válida.
+  return new Date(o1 === o2 ? ms : civil - Math.min(o1, o2));
+}
+export const soData = (d) => { const p = partes(d); return deCivil(p.a, p.m, p.d); };
 export const hoje0 = () => soData(new Date());
-export const deISOData = (v) => { if (!v) return null; const [a, m, d] = String(v).slice(0, 10).split('-').map(Number); return a && m && d ? new Date(a, m - 1, d) : null; };
-export const paraISOData = (d) => `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`;
-export const paraLocalDT = (d) => `${paraISOData(d)}T${dois(d.getHours())}:${dois(d.getMinutes())}`;
-export const deLocalDT = (v) => { const d = new Date(v); return Number.isNaN(d.getTime()) ? null : d; };
-export const diasEntre = (a, b) => Math.round((soData(b) - soData(a)) / 864e5);
+export const deISOData = (v) => { if (!v) return null; const [a, m, d] = String(v).slice(0, 10).split('-').map(Number); return a && m && d ? deCivil(a, m, d) : null; };
+export const paraISOData = (d) => { const p = partes(d); return `${p.a}-${dois(p.m)}-${dois(p.d)}`; };
+export const paraLocalDT = (d) => `${paraISOData(d)}T${horaCurta(d)}`;
+export const deLocalDT = (v) => {
+  const p = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/);
+  if (!p) return null;
+  const d = deCivil(...p.slice(1).map(Number));
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+export const diasEntre = (a, b) => { const p = partes(a), q = partes(b); return Math.round((Date.UTC(q.a, q.m - 1, q.d) - Date.UTC(p.a, p.m - 1, p.d)) / 864e5); };
 const SEMANA = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
-export const diaSemana = (d) => SEMANA[d.getDay()];
-export const dataCurta = (d) => `${dois(d.getDate())}/${dois(d.getMonth() + 1)}/${String(d.getFullYear()).slice(-2)}`;
-export const dataHoraCurta = (d) => `${dataCurta(d)} ${dois(d.getHours())}:${dois(d.getMinutes())}`;
-export const horaCurta = (d) => `${dois(d.getHours())}:${dois(d.getMinutes())}`;
+export const diaSemana = (d) => SEMANA[partes(d).ds];
+export const dataCurta = (d) => { const p = partes(d); return `${dois(p.d)}/${dois(p.m)}/${String(p.a).slice(-2)}`; };
+export const dataHoraCurta = (d) => `${dataCurta(d)} ${horaCurta(d)}`;
+export const horaCurta = (d) => { const p = partes(d); return `${dois(p.h)}:${dois(p.mi)}`; };
+export const somarDias = (d, n) => { const p = partes(d); return new Date(deCivil(p.a, p.m, p.d + n, p.h, p.mi).getTime() + p.s * 1000 + d.getUTCMilliseconds()); };
+export const fimDoDia = (d) => { const p = partes(d); return deCivil(p.a, p.m, p.d, 23, 59); };
+export const inicioDoMes = (d) => { const p = partes(d); return deCivil(p.a, p.m, 1); };
+export const horaDoDia = (d) => partes(d).h;
+export const anoDe = (d) => partes(d).a;
+export const dataPorExtenso = (d, opcoes) => d.toLocaleDateString('pt-BR', { ...opcoes, timeZone: fusoAtual() });
+export const diaSemanaLongo = (d) => dataPorExtenso(d, { weekday: 'long' });
 export const fmtRegra = (r) => (!r ? '' : r.u === 'h' ? `${r.v} h` : r.v === 0 ? 'mesmo dia' : r.v === 1 ? '1 dia' : `${r.v} dias`);
 
 // ---------------------------------------------------------------- regras de validade
@@ -132,18 +179,18 @@ export function modosDe(p, tipo) {
 export function calcular(manip, regra, original) {
   let vence;
   if (regra.u === 'h') vence = new Date(manip.getTime() + regra.v * 36e5);
-  else { vence = soData(manip); vence.setDate(vence.getDate() + regra.v); vence.setHours(23, 59, 0, 0); }
+  else vence = fimDoDia(somarDias(manip, regra.v));
   let porOriginal = false;
   if (original) {
-    const fimOriginal = new Date(original); fimOriginal.setHours(23, 59, 0, 0);
+    const fimOriginal = fimDoDia(original);
     if (fimOriginal < vence) { vence = fimOriginal; porOriginal = true; }
   }
   return { vence, unidade: porOriginal ? 'd' : regra.u, porOriginal };
 }
-export const venceDe = (e) => new Date(e.vence);
+export const venceDe = (e) => /^\d{4}-\d{2}-\d{2}$/.test(e.vence) ? fimDoDia(deISOData(e.vence)) : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(e.vence) ? deLocalDT(e.vence) : new Date(e.vence);
 export function textoVence(e) {
   const v = venceDe(e);
-  return e.unidade === 'h' ? `${diaSemana(v)} ${dois(v.getDate())}/${dois(v.getMonth() + 1)} ${horaCurta(v)}` : `${diaSemana(v)} ${dataCurta(v)}`;
+  return e.unidade === 'h' ? `${diaSemana(v)} ${dataCurta(v).slice(0, 5)} ${horaCurta(v)}` : `${diaSemana(v)} ${dataCurta(v)}`;
 }
 export function situacao(e, agora = new Date()) {
   const v = venceDe(e);
@@ -177,13 +224,13 @@ export function gerarLote() {
   const s = ler(K.lote, { dia: '', n: 0 });
   const n = s.dia === dia ? s.n + 1 : 1;
   gravar(K.lote, { dia, n });
-  return `${String(d.getFullYear()).slice(2)}${dois(d.getMonth() + 1)}${dois(d.getDate())}-${dois(n)}`;
+  return `${dia.slice(2).replace(/-/g, '')}-${dois(n)}`;
 }
 export const linkEtiqueta = (e) => `${ORIGEM}/#e=${e.codigo}.${paraISOData(venceDe(e)).slice(2).replace(/-/g, '')}.${normal(e.nome).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 18)}`;
 export function lerLinkEtiqueta(txt) {
   const m = String(txt || '').match(/#e=([a-z0-9]{6,12})(?:\.(\d{6}))?(?:\.([a-z0-9-]*))?/i);
   if (!m) return null;
-  const v = m[2] ? new Date(2000 + Number(m[2].slice(0, 2)), Number(m[2].slice(2, 4)) - 1, Number(m[2].slice(4, 6))) : null;
+  const v = m[2] ? deCivil(2000 + Number(m[2].slice(0, 2)), Number(m[2].slice(2, 4)), Number(m[2].slice(4, 6))) : null;
   return { codigo: m[1].toLowerCase(), vence: v, nome: (m[3] || '').replace(/-/g, ' ') };
 }
 
