@@ -115,37 +115,58 @@ function hex(bits) {
   return s;
 }
 
-// img: { bits, bpr, W, H } (1 = preto). op: { ling, wmm, hmm, gap, copias, densidade, inverter, avancoMm, gsff, dpm }
+// Desloca em pontos, inclusive quando x não é um byte inteiro. Mantém a altura da etiqueta.
+function deslocar(img, x, y, largura) {
+  const saida = new Uint8Array(largura * img.H);
+  const coluna = x >> 3, resto = x & 7;
+  for (let l = 0; l < img.H - y; l++) {
+    for (let b = 0; b < img.bpr && coluna + b < largura; b++) {
+      const v = img.bits[l * img.bpr + b], p = (l + y) * largura + coluna + b;
+      saida[p] |= v >> resto;
+      if (resto && coluna + b + 1 < largura) saida[p + 1] |= v << (8 - resto);
+    }
+  }
+  return saida;
+}
+
+// img: { bits, bpr, W, H } (1 = preto). op: { ling, wmm, hmm, gap, copias, densidade, inverter, avancoMm, gsff, dpm, x, y, cabeca, cabecaMm }
 export function montarBytes(img, op) {
   const { bits, bpr, W, H } = img;
+  const x = Math.max(0, Math.round(Number(op.x) || 0));
+  const y = Math.max(0, Math.min(H, Math.round(Number(op.y) || 0)));
+  const altura = H - y;
+  const recorte = y ? bits.subarray(0, bpr * altura) : bits;
   const copias = Math.max(1, Math.min(99, op.copias | 0));
   const avanco = Number(op.avancoMm) || 0;
   const pontos = Math.round(avanco * op.dpm);
   if (op.ling === 'tspl') {
     // TSPL: no BITMAP o bit 0 imprime preto; por isso inverte (dá para desligar nos ajustes)
-    const dados = op.inverter ? bits.map((b) => ~b & 0xff) : bits;
+    const dados = op.inverter ? recorte.map((b) => ~b & 0xff) : recorte;
+    const larguraMm = x > 0 ? op.cabecaMm : op.wmm;
     const offset = avanco > 0 && op.gap > 0 ? `OFFSET ${Number(avanco.toFixed(3))} mm\r\n` : '';
     const feed = avanco > 0 && op.gap === 0 ? `FEED ${pontos}\r\n` : '';
     return juntar([
-      ascii(`SIZE ${op.wmm} mm,${op.hmm} mm\r\nGAP ${op.gap} mm,0 mm\r\nDIRECTION 1,0\r\nREFERENCE 0,0\r\nDENSITY ${op.densidade}\r\n${offset}CLS\r\nBITMAP 0,0,${bpr},${H},0,`),
+      ascii(`SIZE ${larguraMm} mm,${op.hmm} mm\r\nGAP ${op.gap} mm,0 mm\r\nDIRECTION 1,0\r\nREFERENCE 0,0\r\nDENSITY ${op.densidade}\r\n${offset}CLS\r\nBITMAP ${x},${y},${bpr},${altura},0,`),
       dados,
       ascii(`\r\nPRINT ${copias},1\r\n${feed}`),
     ]);
   }
   if (op.ling === 'zpl') {
-    return ascii(`^XA^PW${W}^LL${H + pontos}^LH0,0^FO0,0^GFA,${bits.length},${bits.length},${bpr},${hex(bits)}^FS^PQ${copias}^XZ\r\n`);
+    return ascii(`^XA^PW${x + W}^LL${H + pontos}^LH0,0^FO${x},${y}^GFA,${recorte.length},${recorte.length},${bpr},${hex(recorte)}^FS^PQ${copias}^XZ\r\n`);
   }
   if (op.ling === 'cpcl') {
-    return ascii(`! 0 200 200 ${H + pontos} ${copias}\r\nPAGE-WIDTH ${W}\r\nEG ${bpr} ${H} 0 0 ${hex(bits)}\r\nFORM\r\nPRINT\r\n`);
+    return ascii(`! 0 200 200 ${H + pontos} ${copias}\r\nPAGE-WIDTH ${x + W}\r\nEG ${bpr} ${altura} ${x} ${y} ${hex(recorte)}\r\nFORM\r\nPRINT\r\n`);
   }
   // ESC/POS: imagem em faixas de até 255 linhas (GS v 0), depois avança o papel
+  const largura = Math.min(Math.ceil((x + W) / 8), op.cabeca ? Math.floor(op.cabeca / 8) : Infinity);
+  const raster = x || y || largura !== bpr ? deslocar(img, x, y, largura) : bits;
   const partes = [];
   for (let k = 0; k < copias; k++) {
     partes.push(new Uint8Array([0x1b, 0x40]));
     for (let y0 = 0; y0 < H; y0 += 255) {
       const h = Math.min(255, H - y0);
-      partes.push(new Uint8Array([0x1d, 0x76, 0x30, 0x00, bpr & 0xff, bpr >> 8, h & 0xff, h >> 8]));
-      partes.push(bits.slice(y0 * bpr, (y0 + h) * bpr));
+      partes.push(new Uint8Array([0x1d, 0x76, 0x30, 0x00, largura & 0xff, largura >> 8, h & 0xff, h >> 8]));
+      partes.push(raster.slice(y0 * largura, (y0 + h) * largura));
     }
     if (op.gsff) partes.push(new Uint8Array([0x1d, 0x0c]));
     else for (let r = Math.round((op.avancoMm || 0) * op.dpm); r > 0; r -= 255) partes.push(new Uint8Array([0x1b, 0x4a, Math.min(255, r)]));
@@ -163,17 +184,18 @@ export function viaRawBT(bytes) {
 
 // Impressora instalada no computador ou no Android (diálogo de impressão do sistema).
 export async function viaSistema(urls, wmm, hmm, avancoMm = 0) {
+  const mm = (v) => `${Number(v.toFixed(2))}mm`;
   const area = document.getElementById('areaImpressao');
   area.replaceChildren();
   const st = document.createElement('style');
-  st.textContent = `@page { size: ${wmm}mm ${Number((hmm + avancoMm).toFixed(3))}mm; margin: 0 }`;
+  st.textContent = `@page { size: ${mm(wmm)} ${mm(hmm + avancoMm)}; margin: 0 }`;
   area.appendChild(st);
   await Promise.all(urls.map((u) => new Promise((ok) => {
     const im = new Image();
     im.onload = ok;
     im.onerror = ok;
-    im.style.width = `${wmm}mm`;
-    im.style.height = `${hmm}mm`;
+    im.style.width = mm(wmm);
+    im.style.height = mm(hmm);
     im.src = u;
     area.appendChild(im);
   })));

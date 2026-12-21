@@ -19,9 +19,8 @@ const FONTE = 'Arial, "Helvetica Neue", Helvetica, Roboto, sans-serif';
 
 function preparar(canvas, o) {
   const dpm = o.dpi / 25.4;
-  const offX = Math.max(0, Math.round((o.offX || 0) * dpm));
   const Wlab = Math.round(o.w * dpm);
-  const W = Math.ceil((Wlab + offX) / 8) * 8; // a impressora recebe linhas em bytes inteiros
+  const W = Math.ceil(Wlab / 8) * 8; // a impressora recebe linhas em bytes inteiros
   const H = Math.round(o.h * dpm);
   canvas.width = W;
   canvas.height = H;
@@ -30,8 +29,19 @@ function preparar(canvas, o) {
   c.fillRect(0, 0, W, H);
   c.save();
   if (o.girar) { c.translate(W, H); c.rotate(Math.PI); }
-  c.translate(offX, Math.round((o.offY || 0) * dpm));
   return { c, dpm, Wlab, H };
+}
+
+// Inclui a posição na imagem da impressão do sistema, cortando o que passar da altura.
+export function colocarNaCabeca(canvas, x = 0, y = 0) {
+  const novo = document.createElement('canvas');
+  novo.width = x + canvas.width;
+  novo.height = canvas.height;
+  const c = novo.getContext('2d');
+  c.fillStyle = '#fff';
+  c.fillRect(0, 0, novo.width, novo.height);
+  c.drawImage(canvas, x, y);
+  return novo;
 }
 
 // QR code (biblioteca qrcode-generator, carregada pelo index.html)
@@ -47,7 +57,7 @@ export function fazerQR(texto) {
 }
 
 // d: { estab, selo, produto, linhas: [[rótulo, valor]], obs, venceRot, venceTxt, qr }
-// o: { w, h (mm), dpi, girar, offX, offY (mm) }
+// o: { w, h (mm), dpi, girar }
 export function desenhar(canvas, d, o) {
   const { c, dpm, Wlab, H } = preparar(canvas, o);
   const mm = (v) => v * dpm;

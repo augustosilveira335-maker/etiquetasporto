@@ -1,5 +1,5 @@
 import { db, novoId, novoCodigo, normal, soData, deISOData, paraISOData, paraLocalDT, deLocalDT, diasEntre, diaSemana, dataCurta, dataHoraCurta, horaCurta, fmtRegra, CONSERVACOES, TIPOS, modosDe, calcular, venceDe, textoVence, situacao, relativo, ativas, maisAntigas, gerarLote, linkEtiqueta, lerLinkEtiqueta, TIPOS_EQUIP, foraDaFaixa, faixaTxt, produtosDaBiblioteca, CATEGORIAS, quandoFalharGravar, TIPOS_ETIQUETAR, ALERGENICOS } from './dados.js';
-import { TAMANHOS, desenhar, desenharTeste, paraBits, pintarBits, fazerQR } from './etiqueta.js';
+import { TAMANHOS, desenhar, desenharTeste, paraBits, pintarBits, fazerQR, colocarNaCabeca } from './etiqueta.js';
 import { impressora, montarBytes, viaRawBT, viaSistema, juntar } from './impressora.js';
 import { ligarLeitor } from './leitor.js';
 import { carregarDemonstracao } from './demo.js';
@@ -14,10 +14,12 @@ const fmtKg = (kg) => (kg < 1 ? `${Math.round(kg * 1000)} g` : `${kg.toLocaleStr
 const fmtTemp = (v) => `${v.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} °C`;
 const num = (v) => { const n = Number(String(v ?? '').trim().replace(',', '.')); return String(v ?? '').trim() === '' || !Number.isFinite(n) ? null : n; };
 const NOMES_LING = { escpos: 'ESC/POS', tspl: 'TSPL', zpl: 'ZPL', cpcl: 'CPCL' };
+const POSICOES = { esquerda: 'à esquerda', centro: 'ao centro', direita: 'à direita' };
 const MOTIVOS = { usado: 'Usado', vencido: 'Venceu', estragado: 'Estragou', sobra: 'Sobra descartada', outro: 'Outro motivo' };
 const MODELOS = {
-  'mtp3-cupom': { ling: 'escpos', papel: 80, tamanho: 'c80', avanco: 15, gsff: false },
-  'mtp3-etiqueta': { ling: 'tspl', papel: 80, tamanho: '50x40', gap: 2, avanco: 0 },
+  'mtp3-cupom': { ling: 'escpos', papel: 80, tamanho: 'c80', avanco: 15, gsff: false, alinhar: 'esquerda', offX: 0, offY: 0 },
+  'mtp3-etiqueta': { ling: 'tspl', papel: 80, tamanho: '50x40', gap: 2, avanco: 0, alinhar: 'esquerda', offX: 0, offY: 0 },
+  'mtp3-60x40-dir': { ling: 'tspl', papel: 80, tamanho: '60x40', gap: 2, avanco: 0, alinhar: 'direita', offX: 0, offY: 0 },
 };
 const icone = (id, cls = '') => `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
 // confirmação no balcão: vibra e dá um bipe curto
@@ -100,11 +102,33 @@ function opcoesDesenho() {
   const i = cfg().imp;
   const t = TAMANHOS[i.tamanho] || TAMANHOS.c80;
   const util = Number(i.papel) === 58 ? 48 : 72;
-  return { w: t.continuo ? util : Math.min(t.w, util), h: t.h, wEtiqueta: t.continuo ? util : t.w, continuo: !!t.continuo, dpi: Number(i.dpi) || 203, girar: !!i.girar, offX: Number(i.offX) || 0, offY: Number(i.offY) || 0 };
+  return { w: t.continuo ? util : Math.min(t.w, util), h: t.h, wEtiqueta: t.continuo ? util : t.w, continuo: !!t.continuo, dpi: Number(i.dpi) || 203, girar: !!i.girar };
+}
+function posicaoNaCabeca(o) {
+  const i = cfg().imp, dpm = o.dpi / 25.4;
+  const cabecaMm = Number(i.papel) === 58 ? 48 : 72;
+  const cabeca = Math.round(cabecaMm * dpm / 8) * 8;
+  const W = Math.ceil(Math.round(o.w * dpm) / 8) * 8;
+  const livre = Math.max(0, cabeca - W);
+  const base = i.alinhar === 'direita' ? livre : i.alinhar === 'centro' ? Math.round(livre / 16) * 8 : 0;
+  const x = Math.max(0, Math.min(livre, base + Math.round((Number(i.offX) || 0) * dpm)));
+  const y = Math.max(0, Math.round((Number(i.offY) || 0) * dpm));
+  return { x, y, cabeca, cabecaMm };
 }
 function opImpressao(o, copias, ling = cfg().imp.ling) {
   const i = cfg().imp;
-  return { ling, wmm: o.wEtiqueta, hmm: o.h, gap: o.continuo ? 0 : Number(i.gap) || 0, copias, densidade: Math.max(0, Math.min(15, Number(i.densidade) || 8)), inverter: !!i.inverter, avancoMm: Number(i.avanco) || 0, gsff: !!i.gsff, dpm: o.dpi / 25.4 };
+  return { ling, wmm: o.wEtiqueta, hmm: o.h, gap: o.continuo ? 0 : Number(i.gap) || 0, copias, densidade: Math.max(0, Math.min(15, Number(i.densidade) || 8)), inverter: !!i.inverter, avancoMm: Number(i.avanco) || 0, gsff: !!i.gsff, dpm: o.dpi / 25.4, ...posicaoNaCabeca(o) };
+}
+function conferirModelo() {
+  const i = cfg().imp, m = MODELOS[i.modelo];
+  if (m && (['ling', 'tamanho', 'alinhar'].some((k) => i[k] !== m[k]) || Number(i.papel) !== m.papel)) i.modelo = 'outra';
+}
+function atualizarAjustesImpressao() { pilha.forEach((f) => f.el.__ajustes?.()); }
+function aplicarModelo(modelo) {
+  const i = cfg().imp;
+  i.modelo = modelo;
+  Object.assign(i, MODELOS[modelo] || {});
+  atualizarAjustesImpressao();
 }
 function dadosDesenho(e) {
   const c = cfg().campos;
@@ -197,8 +221,13 @@ async function imprimirRegistro(e, qtd, modo, botao) {
   const cv = document.createElement('canvas');
   const img = desenharPrevia(cv, e);
   if (modo === 'imagem') { baixar(cv.toDataURL('image/png'), `etiqueta-${normal(e.nome).replace(/[^a-z0-9]+/g, '-')}.png`); return true; }
-  if (modo === 'sistema') { await viaSistema(Array(qtd).fill(cv.toDataURL('image/png')), o.w, o.h, Number(cfg().imp.avanco) || 0); return true; }
-  const bytes = montarBytes(img, opImpressao(o, qtd));
+  const op = opImpressao(o, qtd);
+  if (modo === 'sistema') {
+    const posicionado = colocarNaCabeca(cv, op.x, op.y);
+    await viaSistema(Array(qtd).fill(posicionado.toDataURL('image/png')), posicionado.width / op.dpm, posicionado.height / op.dpm, op.avancoMm);
+    return true;
+  }
+  const bytes = montarBytes(img, op);
   if (modo === 'rawbt') { viaRawBT(bytes); return true; }
   return enviarBluetooth(bytes, botao, (m) => imprimirRegistro(e, qtd, m));
 }
@@ -206,7 +235,8 @@ async function imprimirTeste(ling, botao) {
   const o = opcoesDesenho();
   const t = TAMANHOS[cfg().imp.tamanho] || TAMANHOS.c80;
   const cv = document.createElement('canvas');
-  desenharTeste(cv, o, [NOMES_LING[ling], t.continuo ? `Bobina ${o.w} mm · ${o.dpi} dpi` : `${t.w} × ${t.h} mm · ${o.dpi} dpi`, `Porto Etiquetas · ${dataHoraCurta(new Date())}`]);
+  const tamanho = t.continuo ? `Bobina ${o.w} mm` : `${t.w} × ${t.h} mm`;
+  desenharTeste(cv, o, [NOMES_LING[ling], `${tamanho} · ${POSICOES[cfg().imp.alinhar] || POSICOES.esquerda} · ${o.dpi} dpi`, `Porto Etiquetas · ${dataHoraCurta(new Date())}`]);
   const bytes = montarBytes(paraBits(cv), opImpressao(o, 1, ling));
   if (await enviarBluetooth(bytes, botao, (m) => (m === 'rawbt' ? viaRawBT(bytes) : aviso('O teste sai por Bluetooth ou RawBT.')))) aviso(`Teste em ${NOMES_LING[ling]} enviado. Saiu legível? Essa é a linguagem da impressora.`);
 }
@@ -898,12 +928,13 @@ function telaImpressora() {
   const i = cfg().imp;
   const el = abrirFolha({ titulo: 'Impressora', corpo: `
     <div class="bloco"><div class="titulo-linha"><div><strong id="impNome">${impressora.disp ? esc(impressora.nome) : 'Nenhuma impressora'}</strong><br><span class="dica" id="impEstado"></span></div><div class="linha-botoes"><button type="button" class="btn btn-pri btn-p" id="impConectar">Conectar</button><button type="button" class="btn btn-sec btn-p" id="impEsquecer" ${impressora.disp ? '' : 'hidden'}>Esquecer</button></div></div></div>
-    <label class="campo"><span>Modelo</span><select id="impModelo"><option value="mtp3-cupom">VT MTP-III · papel de cupom</option><option value="mtp3-etiqueta">VT MTP-III LBT · rolo de etiqueta</option><option value="outra">Outra impressora</option></select></label>
+    <label class="campo"><span>Modelo</span><select id="impModelo"><option value="mtp3-cupom">VT MTP-III · papel de cupom</option><option value="mtp3-etiqueta">VT MTP-III LBT · rolo de etiqueta</option><option value="mtp3-60x40-dir">VT MTP-III · etiqueta 60×40 (alinhada à direita)</option><option value="outra">Outra impressora</option></select></label>
     <div class="duas"><label class="campo"><span>Linguagem</span><select id="impLing"><option value="escpos">ESC/POS (cupom)</option><option value="tspl">TSPL (etiquetadora)</option><option value="zpl">ZPL (Zebra)</option><option value="cpcl">CPCL (portátil)</option></select></label>
     <label class="campo"><span>Largura do papel</span><select id="impPapel"><option value="80">80 mm</option><option value="58">58 mm</option></select></label></div>
     <button type="button" class="btn btn-sec" id="impTeste">Imprimir teste</button>
     <details class="bloco avancado"><summary>Ajustes finos</summary>
-      <div class="duas"><label class="campo"><span>Deslocar à direita</span><span class="com-unidade"><input id="impOffX" inputmode="decimal" value="${i.offX}"><em>mm</em></span></label><label class="campo"><span>Deslocar para baixo</span><span class="com-unidade"><input id="impOffY" inputmode="decimal" value="${i.offY}"><em>mm</em></span></label></div>
+      <div class="duas"><label class="campo"><span>Ajuste fino → direita</span><span class="com-unidade"><input id="impOffX" inputmode="decimal" value="${i.offX}"><em>mm</em></span></label><label class="campo"><span>Ajuste fino ↓ para baixo</span><span class="com-unidade"><input id="impOffY" inputmode="decimal" value="${i.offY}"><em>mm</em></span></label></div>
+      <p class="dica">Use número negativo para ir para a esquerda. A posição principal fica em Etiqueta › Posição.</p>
       <div class="duas"><label class="campo"><span>Resolução</span><select id="impDpi"><option value="203">203 dpi</option><option value="300">300 dpi</option></select></label><label class="campo"><span>Escuridão (TSPL)</span><input id="impDens" inputmode="numeric" value="${i.densidade}"></label></div>
       <div class="duas"><label class="campo"><span>Pacote Bluetooth</span><span class="com-unidade"><input id="impPacote" inputmode="numeric" value="${i.pacote}"><em>bytes</em></span></label><label class="campo"><span>Pausa</span><span class="com-unidade"><input id="impPausa" inputmode="numeric" value="${i.pausa}"><em>ms</em></span></label></div>
       <label class="marcar"><input type="checkbox" id="impInverter" ${i.inverter ? 'checked' : ''}><span>Inverter preto e branco no TSPL</span></label>
@@ -912,7 +943,13 @@ function telaImpressora() {
       <p class="dica">Na dúvida, imprima o teste em cada linguagem: a que sair legível é a da sua impressora.</p>
     </details>
     <label class="marcar"><input type="checkbox" id="impTela" ${cfg().telaLigada ? 'checked' : ''}><span>Manter a tela ligada (tablet fixo na cozinha)</span></label>` });
-  $('#impModelo', el).value = i.modelo; $('#impLing', el).value = i.ling; $('#impPapel', el).value = String(i.papel); $('#impDpi', el).value = String(i.dpi);
+  el.__ajustes = () => {
+    const campos = { impModelo: 'modelo', impLing: 'ling', impPapel: 'papel', impDpi: 'dpi', impOffX: 'offX', impOffY: 'offY', impDens: 'densidade', impPacote: 'pacote', impPausa: 'pausa' };
+    for (const [id, k] of Object.entries(campos)) $(`#${id}`, el).value = String(i[k]);
+    $('#impInverter', el).checked = i.inverter;
+    $('#impGsff', el).checked = i.gsff;
+  };
+  el.__ajustes();
   const estado = () => { const lig = impressora.conectada(); $('#impNome', el).textContent = impressora.disp ? impressora.nome : 'Nenhuma impressora'; $('#impEstado', el).textContent = lig ? 'Conectada e pronta.' : impressora.disp ? 'Desconectada. Toque em conectar.' : impressora.temBluetooth() ? 'Ligue a impressora e toque em conectar.' : textoSemBluetooth(); $('#impConectar', el).textContent = lig ? 'Trocar' : 'Conectar'; $('#impEsquecer', el).hidden = !impressora.disp; };
   estado();
   el.__lista = estado;
@@ -922,7 +959,7 @@ function telaImpressora() {
   $$('[data-teste]', el).forEach((b) => b.addEventListener('click', () => imprimirTeste(b.dataset.teste, b)));
   el.addEventListener('change', (ev) => {
     const id = ev.target.id;
-    if (id === 'impModelo') { i.modelo = ev.target.value; Object.assign(i, MODELOS[i.modelo] || {}); $('#impLing', el).value = i.ling; $('#impPapel', el).value = String(i.papel); aviso('Ajustes do modelo aplicados.'); }
+    if (id === 'impModelo') { aplicarModelo(ev.target.value); aviso('Ajustes do modelo aplicados.'); }
     else if (id === 'impTela') { cfg().telaLigada = ev.target.checked; manterTela(); }
     else if (id === 'impInverter') i.inverter = ev.target.checked;
     else if (id === 'impGsff') i.gsff = ev.target.checked;
@@ -930,10 +967,10 @@ function telaImpressora() {
       const k = { impLing: 'ling', impPapel: 'papel', impOffX: 'offX', impOffY: 'offY', impDpi: 'dpi', impDens: 'densidade', impPacote: 'pacote', impPausa: 'pausa' }[id];
       if (!k) return;
       i[k] = k === 'ling' ? ev.target.value : (num(ev.target.value) ?? i[k]);
-      const m = MODELOS[i.modelo];
-      if (m && (i.ling !== m.ling || Number(i.papel) !== m.papel)) { i.modelo = 'outra'; $('#impModelo', el).value = 'outra'; }
     }
+    conferirModelo();
     db.salvar('cfg');
+    atualizarAjustesImpressao();
   });
 }
 function telaEtiqueta() {
@@ -941,6 +978,11 @@ function telaEtiqueta() {
   const CAMPOS = [['logo', 'Logo do restaurante (em Estabelecimento)'], ['estab', 'Nome do estabelecimento'], ['alergenicos', 'Alergênicos (CONTÉM)'], ['temperatura', 'Temperatura de conservação'], ['original', 'Validade da embalagem'], ['lote', 'Lote'], ['peso', 'Peso'], ['marca', 'Marca'], ['sif', 'SIF'], ['local', 'Onde fica guardado'], ['resp', 'Responsável'], ['obs', 'Observação do produto'], ['qr', 'QR code para rastrear e dar baixa']];
   const el = abrirFolha({ titulo: 'Etiqueta', sobre: 'Tamanho e o que sai impresso', corpo: `
     <label class="campo"><span>Tamanho</span><select id="etTam">${Object.entries(TAMANHOS).map(([k, t]) => `<option value="${k}" ${k === i.tamanho ? 'selected' : ''}>${t.nome}</option>`).join('')}</select></label>
+    <fieldset class="campo" id="etPosicao"><legend>Posição na impressora</legend>
+      <div class="segmento">${[['esquerda', 'Esquerda'], ['centro', 'Centro'], ['direita', 'Direita']].map(([k, n]) => `<button type="button" data-alinhar="${k}" aria-pressed="${i.alinhar === k}">${n}</button>`).join('')}</div>
+      <p class="dica">Etiqueta mais estreita que a impressora: escolha o lado onde o rolo encosta (o lado do sensor).</p>
+      <p class="dica" id="etInicio" aria-live="polite"></p>
+    </fieldset>
     <div class="duas"><label class="campo"><span>Espaço entre etiquetas</span><span class="com-unidade"><input id="etGap" inputmode="decimal" value="${i.gap}"><em>mm</em></span></label><label class="campo"><span>Avanço no fim</span><span class="com-unidade"><input id="etAvanco" inputmode="decimal" value="${i.avanco}"><em>mm</em></span></label></div>
     <p class="dica">Avanço: quanto o papel anda depois de imprimir, para destacar. Bobina: 15 mm. Etiqueta com espaço entre elas: 0.</p>
     <label class="marcar"><input type="checkbox" id="etGirar" ${i.girar ? 'checked' : ''}><span>Girar 180° (se sair de cabeça para baixo)</span></label>
@@ -951,7 +993,27 @@ function telaEtiqueta() {
     const v = new Date(agora); v.setDate(v.getDate() + 3); v.setHours(23, 59, 0, 0);
     desenharPrevia($('#etPrevia', el), { codigo: 'exemplo1', tipo: 'aberto', nome: 'Salsicha', conservacao: 'resfriado', obs: 'Contém glúten', manip: agora.toISOString(), original: paraISOData(new Date(agora.getTime() + 20 * 864e5)), vence: v.toISOString(), unidade: 'd', lote: 'L2389', peso: '500 g', marca: 'Perdigão', sif: '1234', local: 'Geladeira 1', alergenicos: ['Soja'], resp: usuario()?.nome || 'Maria', qtd: 1 });
   };
-  exemplo();
+  el.__ajustes = () => {
+    $('#etTam', el).value = i.tamanho;
+    $('#etGap', el).value = i.gap;
+    $('#etAvanco', el).value = i.avanco;
+    $('#etGirar', el).checked = i.girar;
+    const o = opcoesDesenho(), p = posicaoNaCabeca(o);
+    $('#etPosicao', el).hidden = o.continuo || o.w >= p.cabecaMm;
+    $$('[data-alinhar]', el).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.alinhar === i.alinhar)));
+    const mm = (p.x / (o.dpi / 25.4)).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+    $('#etInicio', el).textContent = `Começa a ${mm} mm da borda esquerda da cabeça.`;
+    exemplo();
+  };
+  el.__ajustes();
+  el.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-alinhar]');
+    if (!b) return;
+    i.alinhar = b.dataset.alinhar;
+    conferirModelo();
+    db.salvar('cfg');
+    atualizarAjustesImpressao();
+  });
   el.addEventListener('change', (ev) => {
     const t = ev.target;
     if (t.dataset.campo) c[t.dataset.campo] = t.checked;
@@ -959,8 +1021,9 @@ function telaEtiqueta() {
     else if (t.id === 'etGap') i.gap = num(t.value) ?? i.gap;
     else if (t.id === 'etAvanco') { i.avanco = Math.max(0, Math.min(40, num(t.value) ?? i.avanco)); t.value = i.avanco; }
     else if (t.id === 'etGirar') i.girar = t.checked;
+    conferirModelo();
     db.salvar('cfg');
-    exemplo();
+    atualizarAjustesImpressao();
   });
 }
 function telaEstab() {
@@ -1098,9 +1161,14 @@ function boasVindas() {
       <label class="campo"><span>Nome do restaurante</span><input id="bvNome" maxlength="32" value="${esc(cfg().estab.nome)}" placeholder="Sai no topo da etiqueta"></label><label class="campo"><span>CNPJ <em>opcional, para o relatório</em></span><input id="bvCnpj" maxlength="18" inputmode="numeric" value="${esc(cfg().estab.cnpj)}"></label>`;
     if (passo === 2) c.innerHTML = `${pontos()}<h2 class="titulo-aba" style="margin:0">Seus produtos</h2><p class="dica">Comece com ${produtosDaBiblioteca().length} produtos comuns de cozinha (frios, laticínios, carnes, preparações, molhos e mais) e ajuste os prazos com a nutricionista. Dá para cadastrar os seus depois.</p>
       <button type="button" class="opcao" data-bib="sim" aria-pressed="true"><strong>Usar a lista sugerida</strong><span>${produtosDaBiblioteca().length} produtos prontos para etiquetar</span></button><button type="button" class="opcao" data-bib="nao" aria-pressed="false"><strong>Começar vazio</strong><span>Cadastro os meus produtos</span></button>`;
-    if (passo === 3) c.innerHTML = `${pontos()}<h2 class="titulo-aba" style="margin:0">Sua impressora</h2><label class="campo"><span>Modelo</span><select id="bvModelo"><option value="mtp3-cupom">VT MTP-III · papel de cupom</option><option value="mtp3-etiqueta">VT MTP-III LBT · rolo de etiqueta</option><option value="outra">Outra impressora</option></select></label><button type="button" class="btn btn-sec" id="bvConectar"><svg class="ic"><use href="#i-impressora"/></svg>Conectar agora</button><p class="dica">Dá para conectar depois em Mais › Impressora.</p>`;
+    if (passo === 3) c.innerHTML = `${pontos()}<h2 class="titulo-aba" style="margin:0">Sua impressora</h2><label class="campo"><span>Modelo</span><select id="bvModelo"><option value="mtp3-cupom">VT MTP-III · papel de cupom</option><option value="mtp3-etiqueta">VT MTP-III LBT · rolo de etiqueta</option><option value="mtp3-60x40-dir">VT MTP-III · etiqueta 60×40 (alinhada à direita)</option><option value="outra">Outra impressora</option></select></label><button type="button" class="btn btn-sec" id="bvConectar"><svg class="ic"><use href="#i-impressora"/></svg>Conectar agora</button><p class="dica">Dá para conectar depois em Mais › Impressora.</p>`;
     $('#bvSeguir', el).textContent = passo === 3 ? 'Começar' : 'Continuar';
-    if (passo === 3) { $('#bvModelo', el).value = cfg().imp.modelo; $('#bvConectar', el).addEventListener('click', conectarManual); }
+    if (passo === 3) {
+      el.__ajustes = () => { $('#bvModelo', el).value = cfg().imp.modelo; };
+      el.__ajustes();
+      $('#bvModelo', el).addEventListener('change', (ev) => { aplicarModelo(ev.target.value); db.salvar('cfg'); });
+      $('#bvConectar', el).addEventListener('click', conectarManual);
+    }
   };
   let usarBib = true;
   el.addEventListener('click', (ev) => { const b = ev.target.closest('[data-bib]'); if (b) { usarBib = b.dataset.bib === 'sim'; $$('[data-bib]', el).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); } });
@@ -1108,7 +1176,7 @@ function boasVindas() {
   $('#bvSeguir', el).addEventListener('click', () => {
     if (passo === 1) { cfg().estab.nome = $('#bvNome', el).value.trim(); cfg().estab.cnpj = $('#bvCnpj', el).value.trim(); db.salvar('cfg'); }
     if (passo === 2 && usarBib && !db.produtos.length) { db.produtos.push(...produtosDaBiblioteca()); db.salvar('produtos'); }
-    if (passo === 3) { const m = $('#bvModelo', el).value; cfg().imp.modelo = m; Object.assign(cfg().imp, MODELOS[m] || {}); db.salvar('cfg'); fecharFolha(); irPara('etiquetar'); return; }
+    if (passo === 3) { aplicarModelo($('#bvModelo', el).value); db.salvar('cfg'); fecharFolha(); irPara('etiquetar'); return; }
     passo++;
     montar();
   });
