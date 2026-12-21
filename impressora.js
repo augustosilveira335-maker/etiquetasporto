@@ -72,7 +72,7 @@ export const impressora = {
     this.aoMudar?.();
   },
 
-  async enviar(bytes, { pacote = 128, pausa = 20, progresso } = {}) {
+  async enviar(bytes, { pacote = 128, pausa = 8, progresso } = {}) {
     if (!this.conectada()) {
       if (!this.disp) throw new Error('Nenhuma impressora conectada.');
       await this.ligar(this.disp);
@@ -129,47 +129,78 @@ function deslocar(img, x, y, largura) {
   return saida;
 }
 
+function caixaUsada(bits, bpr, H) {
+  let cima = H, baixo = -1, esquerda = bpr, direita = -1;
+  for (let l = 0; l < H; l++) {
+    for (let b = 0; b < bpr; b++) {
+      if (!bits[l * bpr + b]) continue;
+      cima = Math.min(cima, l); baixo = l;
+      esquerda = Math.min(esquerda, b); direita = Math.max(direita, b);
+    }
+  }
+  return baixo < 0 ? null : { cima, baixo, esquerda, direita };
+}
+function recortar(bits, bpr, caixa, esquerda = caixa.esquerda) {
+  const largura = caixa.direita - esquerda + 1, altura = caixa.baixo - caixa.cima + 1;
+  const dados = new Uint8Array(largura * altura);
+  for (let l = 0; l < altura; l++) {
+    const inicio = (caixa.cima + l) * bpr + esquerda;
+    dados.set(bits.subarray(inicio, inicio + largura), l * largura);
+  }
+  return { dados, largura, altura, x: esquerda * 8, y: caixa.cima };
+}
+function avancar(partes, pontos) {
+  for (let r = pontos; r > 0; r -= 255) partes.push(new Uint8Array([0x1b, 0x4a, Math.min(255, r)]));
+}
+
 // img: { bits, bpr, W, H } (1 = preto). op: { ling, wmm, hmm, gap, copias, densidade, inverter, avancoMm, gsff, dpm, x, y, cabeca, cabecaMm }
 export function montarBytes(img, op) {
   const { bits, bpr, W, H } = img;
   const x = Math.max(0, Math.round(Number(op.x) || 0));
   const y = Math.max(0, Math.min(H, Math.round(Number(op.y) || 0)));
-  const altura = H - y;
-  const recorte = y ? bits.subarray(0, bpr * altura) : bits;
   const copias = Math.max(1, Math.min(99, op.copias | 0));
   const avanco = Number(op.avancoMm) || 0;
   const pontos = Math.round(avanco * op.dpm);
+  const escpos = !['tspl', 'zpl', 'cpcl'].includes(op.ling);
+  const limite = escpos && op.cabeca ? Math.floor(op.cabeca / 8) : Infinity;
+  const largura = Math.min(Math.ceil((x + W) / 8), limite);
+  const raster = x || y || largura !== bpr ? deslocar(img, x, y, largura) : bits;
+  const caixa = caixaUsada(raster, largura, H);
+  const corte = caixa ? recortar(raster, largura, caixa, escpos ? 0 : caixa.esquerda) : null;
   if (op.ling === 'tspl') {
     // TSPL: no BITMAP o bit 0 imprime preto; por isso inverte (dá para desligar nos ajustes)
-    const dados = op.inverter ? recorte.map((b) => ~b & 0xff) : recorte;
+    const dados = corte ? (op.inverter ? corte.dados.map((b) => ~b & 0xff) : corte.dados) : new Uint8Array();
     const larguraMm = x > 0 ? op.cabecaMm : op.wmm;
     const offset = avanco > 0 && op.gap > 0 ? `OFFSET ${Number(avanco.toFixed(3))} mm\r\n` : '';
     const feed = avanco > 0 && op.gap === 0 ? `FEED ${pontos}\r\n` : '';
     return juntar([
-      ascii(`SIZE ${larguraMm} mm,${op.hmm} mm\r\nGAP ${op.gap} mm,0 mm\r\nDIRECTION 1,0\r\nREFERENCE 0,0\r\nDENSITY ${op.densidade}\r\n${offset}CLS\r\nBITMAP ${x},${y},${bpr},${altura},0,`),
+      ascii(`SIZE ${larguraMm} mm,${op.hmm} mm\r\nGAP ${op.gap} mm,0 mm\r\nDIRECTION 1,0\r\nREFERENCE 0,0\r\nDENSITY ${op.densidade}\r\n${offset}CLS\r\n${corte ? `BITMAP ${corte.x},${corte.y},${corte.largura},${corte.altura},0,` : ''}`),
       dados,
       ascii(`\r\nPRINT ${copias},1\r\n${feed}`),
     ]);
   }
   if (op.ling === 'zpl') {
-    return ascii(`^XA^PW${x + W}^LL${H + pontos}^LH0,0^FO${x},${y}^GFA,${recorte.length},${recorte.length},${bpr},${hex(recorte)}^FS^PQ${copias}^XZ\r\n`);
+    const imagem = corte ? `^FO${corte.x},${corte.y}^GFA,${corte.dados.length},${corte.dados.length},${corte.largura},${hex(corte.dados)}^FS` : '';
+    return ascii(`^XA^PW${x + W}^LL${H + pontos}^LH0,0${imagem}^PQ${copias}^XZ\r\n`);
   }
   if (op.ling === 'cpcl') {
-    return ascii(`! 0 200 200 ${H + pontos} ${copias}\r\nPAGE-WIDTH ${x + W}\r\nEG ${bpr} ${altura} ${x} ${y} ${hex(recorte)}\r\nFORM\r\nPRINT\r\n`);
+    const imagem = corte ? `EG ${corte.largura} ${corte.altura} ${corte.x} ${corte.y} ${hex(corte.dados)}\r\n` : '';
+    return ascii(`! 0 200 200 ${H + pontos} ${copias}\r\nPAGE-WIDTH ${x + W}\r\n${imagem}FORM\r\nPRINT\r\n`);
   }
-  // ESC/POS: imagem em faixas de até 255 linhas (GS v 0), depois avança o papel
-  const largura = Math.min(Math.ceil((x + W) / 8), op.cabeca ? Math.floor(op.cabeca / 8) : Infinity);
-  const raster = x || y || largura !== bpr ? deslocar(img, x, y, largura) : bits;
+  // ESC/POS: mantém a borda esquerda; as linhas brancas viram avanço de papel.
   const partes = [];
   for (let k = 0; k < copias; k++) {
     partes.push(new Uint8Array([0x1b, 0x40]));
-    for (let y0 = 0; y0 < H; y0 += 255) {
-      const h = Math.min(255, H - y0);
-      partes.push(new Uint8Array([0x1d, 0x76, 0x30, 0x00, largura & 0xff, largura >> 8, h & 0xff, h >> 8]));
-      partes.push(raster.slice(y0 * largura, (y0 + h) * largura));
+    if (corte) {
+      avancar(partes, corte.y);
+      for (let y0 = 0; y0 < corte.altura; y0 += 255) {
+        const h = Math.min(255, corte.altura - y0), w = corte.largura;
+        partes.push(new Uint8Array([0x1d, 0x76, 0x30, 0x00, w & 0xff, w >> 8, h & 0xff, h >> 8]));
+        partes.push(corte.dados.subarray(y0 * w, (y0 + h) * w));
+      }
     }
     if (op.gsff) partes.push(new Uint8Array([0x1d, 0x0c]));
-    else for (let r = Math.round((op.avancoMm || 0) * op.dpm); r > 0; r -= 255) partes.push(new Uint8Array([0x1b, 0x4a, Math.min(255, r)]));
+    else avancar(partes, (caixa ? H - caixa.baixo - 1 : H) + pontos);
   }
   return juntar(partes);
 }

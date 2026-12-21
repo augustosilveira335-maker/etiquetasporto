@@ -25,7 +25,7 @@ export const CFG0 = {
   versao: 2,
   configurado: false,
   estab: { nome: '', cnpj: '', endereco: '', telefone: '', logo: '' },
-  imp: { modelo: 'mtp3-cupom', ling: 'escpos', papel: 80, tamanho: 'c80', gap: 2, avanco: 15, alinhar: 'esquerda', girar: false, offX: 0, offY: 0, dpi: 203, densidade: 10, pacote: 128, pausa: 20, inverter: true, gsff: false, id: '' },
+  imp: { via: 'bluetooth', modelo: 'mtp3-cupom', ling: 'escpos', papel: 80, tamanho: 'c80', gap: 2, avanco: 15, alinhar: 'esquerda', girar: false, offX: 0, offY: 0, dpi: 203, densidade: 10, pacote: 128, pausa: 8, inverter: true, gsff: false, id: '' },
   campos: { estab: true, logo: true, alergenicos: true, temperatura: true, original: true, lote: true, resp: true, peso: true, marca: false, sif: false, local: false, obs: true, qr: true },
   equipeTrava: false, // só gerente mexe em produtos e ajustes
   usuario: '',
@@ -47,6 +47,12 @@ export const db = {
     this.execucoes = ler(K.execucoes, []);
     this.recebimentos = ler(K.recebimentos, []);
     if (!c) migrarV1(this);
+    if (!this.cfg.imp.velocidadeRevisada) {
+      const i = this.cfg.imp;
+      if (Number(i.pacote) === 128 && Number(i.pausa) === 20) i.pausa = 8;
+      i.velocidadeRevisada = true;
+      this.salvar('cfg');
+    }
   },
   salvar(...q) { for (const k of q.length ? q : Object.keys(K)) if (k in K && k !== 'lote') gravar(K[k], this[k]); },
   tudo() { return { app: 'porto-etiquetas', versao: 2, salvoEm: new Date().toISOString(), cfg: { ...this.cfg, imp: { ...this.cfg.imp, id: '' } }, produtos: this.produtos, etiquetas: this.etiquetas, equipe: this.equipe, equipamentos: this.equipamentos, temperaturas: this.temperaturas, checklists: this.checklists, execucoes: this.execucoes, recebimentos: this.recebimentos }; },

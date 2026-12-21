@@ -15,6 +15,9 @@ const fmtKg = (kg) => (kg < 1 ? `${Math.round(kg * 1000)} g` : `${kg.toLocaleStr
 const fmtTemp = (v) => `${v.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} °C`;
 const num = (v) => { const n = Number(String(v ?? '').trim().replace(',', '.')); return String(v ?? '').trim() === '' || !Number.isFinite(n) ? null : n; };
 const NOMES_LING = { escpos: 'ESC/POS', tspl: 'TSPL', zpl: 'ZPL', cpcl: 'CPCL' };
+const FORMAS_IMPRESSAO = { bluetooth: 'Bluetooth direto', rawbt: 'App RawBT', sistema: 'Sistema (lento)' };
+const DICAS_IMPRESSAO = { bluetooth: 'O mais rápido. Conecte a impressora aqui no app.', rawbt: 'Rápido, para impressora de Bluetooth comum no Android.', sistema: 'Mais lento: passa pelo serviço de impressão do aparelho.' };
+const VELOCIDADES = { rapida: { pacote: 240, pausa: 0 }, normal: { pacote: 128, pausa: 8 }, segura: { pacote: 20, pausa: 10 } };
 const POSICOES = { esquerda: 'à esquerda', centro: 'ao centro', direita: 'à direita' };
 const MOTIVOS = { usado: 'Usado', vencido: 'Venceu', estragado: 'Estragou', sobra: 'Sobra descartada', outro: 'Outro motivo' };
 const MODELOS = {
@@ -241,25 +244,43 @@ function mensagemErro(e) {
   if (e?.name === 'NotAllowedError') return 'O Bluetooth ou a câmera não foram liberados.';
   return m || 'Não deu certo.';
 }
+let conectando = null;
+function prepararConexao() {
+  if (cfg().imp.via !== 'bluetooth' || impressora.conectada() || conectando || !cfg().imp.id || !navigator.bluetooth?.getDevices) return;
+  conectando = impressora.lembrar(cfg().imp.id).catch(() => false).finally(() => { conectando = null; });
+}
 async function garantirConexao() {
   if (impressora.conectada()) return;
   if (!impressora.temBluetooth()) { const e = new Error(textoSemBluetooth()); e.name = 'SemBluetooth'; throw e; }
-  if (impressora.disp) { await impressora.ligar(impressora.disp); return; }
-  if (await impressora.lembrar(cfg().imp.id)) return;
-  const disp = await impressora.escolher();
-  cfg().imp.id = disp.id;
-  db.salvar('cfg');
-}
-async function conectarManual() {
-  if (!impressora.temBluetooth()) { aviso(textoSemBluetooth()); return; }
-  try {
-    if (impressora.conectada()) impressora.desconectar();
+  const emAndamento = conectando;
+  if (emAndamento) await emAndamento;
+  if (impressora.conectada()) return;
+  if (conectando) return garantirConexao();
+  conectando = (async () => {
+    if (impressora.disp) { await impressora.ligar(impressora.disp); return; }
+    if (!emAndamento && await impressora.lembrar(cfg().imp.id)) return;
     const disp = await impressora.escolher();
     cfg().imp.id = disp.id;
     db.salvar('cfg');
+  })().finally(() => { conectando = null; });
+  return conectando;
+}
+async function conectarManual() {
+  if (!impressora.temBluetooth()) { aviso(textoSemBluetooth()); return false; }
+  try {
+    const emAndamento = conectando;
+    if (emAndamento) await emAndamento;
+    if (!emAndamento || !impressora.conectada()) {
+      if (impressora.conectada()) impressora.desconectar();
+      conectando = impressora.escolher().finally(() => { conectando = null; });
+      const disp = await conectando;
+      cfg().imp.id = disp.id;
+    }
+    db.salvar('cfg');
     aviso(`Conectada: ${impressora.nome}`);
-  } catch (e) { aviso(mensagemErro(e)); }
-  atualizarTopo();
+    return true;
+  } catch (e) { aviso(mensagemErro(e)); return false; }
+  finally { atualizarTopo(); }
 }
 async function enviarBluetooth(bytes, botao, outras) {
   const texto0 = botao ? botao.innerHTML : '';
@@ -279,37 +300,85 @@ async function enviarBluetooth(bytes, botao, outras) {
     atualizarTopo();
   }
 }
-async function imprimirRegistro(e, qtd, modo, botao) {
+function podeRawBT() {
+  if (/Android/i.test(navigator.userAgent)) return true;
+  aviso('O RawBT só existe no Android.');
+  return false;
+}
+function escolherVia(via) {
+  if (via === 'rawbt' && !podeRawBT()) return false;
+  cfg().imp.via = via;
+  db.salvar('cfg');
+  atualizarAjustesImpressao();
+  return true;
+}
+function avisoImpressao(msg, modo) {
+  if (modo === 'sistema' && /Android/i.test(navigator.userAgent)) aviso('Pelo sistema do Android é lento. Imprima direto.', { rotulo: 'Como?', fn: abrirImprimirRapido });
+  else if (msg) aviso(msg);
+}
+function imagensImpressao(cv, op) {
+  const posicionado = colocarNaCabeca(cv, op.x, op.y);
+  return { urls: Array(op.copias).fill(posicionado.toDataURL('image/png')), wmm: posicionado.width / op.dpm, hmm: posicionado.height / op.dpm, avancoMm: op.avancoMm };
+}
+async function enviarImpressao({ bytes, imagens, botao, modo = cfg().imp.via, outras }) {
+  if (modo === 'rawbt') {
+    if (!podeRawBT()) return false;
+    viaRawBT(bytes);
+    return true;
+  }
+  if (modo === 'sistema' || modo === 'imagem') {
+    try {
+      const p = typeof imagens === 'function' ? imagens() : imagens;
+      if (modo === 'imagem') p.urls.forEach((u, n) => baixar(u, `etiqueta-${n + 1}.png`));
+      else {
+        await viaSistema(p.urls, p.wmm, p.hmm, p.avancoMm);
+        avisoImpressao('', modo);
+      }
+      return true;
+    } catch (e) { aviso(mensagemErro(e)); return false; }
+  }
+  return enviarBluetooth(bytes, botao, outras);
+}
+async function imprimirRegistro(e, qtd, modo = cfg().imp.via, botao, outras) {
   const o = opcoesDesenho();
   const cv = document.createElement('canvas');
   const img = desenharPrevia(cv, e);
   if (modo === 'imagem') { baixar(cv.toDataURL('image/png'), `etiqueta-${normal(e.nome).replace(/[^a-z0-9]+/g, '-')}.png`); return true; }
   const op = opImpressao(o, qtd);
-  if (modo === 'sistema') {
-    const posicionado = colocarNaCabeca(cv, op.x, op.y);
-    await viaSistema(Array(qtd).fill(posicionado.toDataURL('image/png')), posicionado.width / op.dpm, posicionado.height / op.dpm, op.avancoMm);
-    return true;
-  }
   const bytes = montarBytes(img, op);
-  if (modo === 'rawbt') { viaRawBT(bytes); return true; }
-  return enviarBluetooth(bytes, botao, (m) => imprimirRegistro(e, qtd, m));
+  return enviarImpressao({ bytes, imagens: () => imagensImpressao(cv, op), botao, modo, outras: outras || ((m) => imprimirRegistro(e, qtd, m, botao)) });
 }
-async function imprimirTeste(ling, botao) {
+async function imprimirTeste(ling, botao, modo = cfg().imp.via) {
   const o = opcoesDesenho();
   const t = TAMANHOS[cfg().imp.tamanho] || TAMANHOS.c80;
   const cv = document.createElement('canvas');
   const tamanho = t.continuo ? `Bobina ${o.w} mm` : `${t.w} × ${t.h} mm`;
   desenharTeste(cv, o, [NOMES_LING[ling], `${tamanho} · ${POSICOES[cfg().imp.alinhar] || POSICOES.esquerda} · ${o.dpi} dpi`, `Porto Etiquetas · ${dataHoraCurta(new Date())}`]);
-  const bytes = montarBytes(paraBits(cv), opImpressao(o, 1, ling));
-  if (await enviarBluetooth(bytes, botao, (m) => (m === 'rawbt' ? viaRawBT(bytes) : aviso('O teste sai por Bluetooth ou RawBT.')))) aviso(`Teste em ${NOMES_LING[ling]} enviado. Saiu legível? Essa é a linguagem da impressora.`);
+  const img = paraBits(cv), op = opImpressao(o, 1, ling);
+  pintarBits(cv, img);
+  const bytes = montarBytes(img, op);
+  if (await enviarImpressao({ bytes, imagens: () => imagensImpressao(cv, op), botao, modo, outras: (m) => imprimirTeste(ling, botao, m) })) avisoImpressao(`Teste em ${NOMES_LING[ling]} enviado. Saiu legível? Essa é a linguagem da impressora.`, modo);
 }
 function abrirOutras(fn) {
   const el = abrirFolha({ titulo: 'Outras formas de imprimir', menu: true, corpo: `
-    <button type="button" class="menu-item" data-modo="rawbt"><strong>App RawBT (Android)</strong><span>Para impressora de Bluetooth clássico. Instale o RawBT grátis na Play Store e pareie a impressora nele.</span></button>
-    <button type="button" class="menu-item" data-modo="sistema"><strong>Impressora instalada</strong><span>Computador com o driver da impressora ou Android com serviço de impressão.</span></button>
+    <button type="button" class="menu-item" data-modo="rawbt"><strong>App RawBT (Android)</strong><span>Rápido, para impressora de Bluetooth comum.</span></button>
+    <button type="button" class="menu-item" data-modo="sistema"><strong>Impressora instalada</strong><span>Mais lento: passa pelo serviço de impressão do Android.</span></button>
     <button type="button" class="menu-item" data-modo="imagem"><strong>Salvar a imagem da etiqueta</strong><span>Para imprimir pelo app do fabricante.</span></button>
     <button type="button" class="btn btn-sec" data-fecha>Cancelar</button>` });
   $$('[data-modo]', el).forEach((b) => b.addEventListener('click', () => { fecharFolha(); fn(b.dataset.modo); }));
+}
+function abrirImprimirRapido() {
+  const el = abrirFolha({ titulo: 'Imprimir mais rápido', corpo: `
+    <p class="dica" id="rapidaAtual" aria-live="polite"></p>
+    <div class="bloco"><p>1. Bluetooth direto (o mais rápido): ligue a impressora, toque em Conectar e escolha a MTP-3 na lista.</p><button type="button" class="btn btn-pri" id="rapidaConectar">Conectar</button></div>
+    <div class="bloco"><p>2. A impressora não aparece na lista? Ela é de Bluetooth comum. Instale o app RawBT (grátis), pareie a impressora nele e toque em Usar RawBT.</p><div class="linha-botoes"><a class="btn btn-sec" href="https://play.google.com/store/apps/details?id=ru.a402d.rawbtprinter" target="_blank" rel="noopener noreferrer">Baixar o RawBT</a><button type="button" class="btn btn-pri" id="rapidaRawBT">Usar RawBT</button></div></div>
+    <p class="dica">3. Evite Imprimir pelo sistema: funciona, mas demora.</p>` });
+  el.__ajustes = () => { $('#rapidaAtual', el).textContent = `Forma atual: ${FORMAS_IMPRESSAO[cfg().imp.via]}`; };
+  el.__ajustes();
+  $('#rapidaConectar', el).addEventListener('click', async () => {
+    if (await conectarManual()) { escolherVia('bluetooth'); aviso('Bluetooth direto escolhido. Pronto para imprimir.'); }
+  });
+  $('#rapidaRawBT', el).addEventListener('click', () => { if (escolherVia('rawbt')) aviso('App RawBT escolhido para imprimir.'); });
 }
 
 // ================================================================ topo e selos
@@ -538,6 +607,7 @@ function renderEtiquetar() {
 
 let rasc = null;
 function abrirNovaEtiqueta(p) {
+  prepararConexao();
   const tipo = p.tipo === 'preparado' ? 'preparado' : 'aberto';
   rasc = { p, tipo, conservacao: null, qtd: 1, codigo: novoCodigo(), resp: usuario()?.nome || cfg().ultimoResp || '' };
   const c = cfg().campos;
@@ -574,7 +644,7 @@ function abrirNovaEtiqueta(p) {
     if (q) { rasc.qtd = Math.max(1, Math.min(50, rasc.qtd + Number(q.dataset.qtd))); $('#etqQtd', el).value = String(rasc.qtd); atualizarEtiqueta(el); }
   });
   $('#btnGerarLote', el).addEventListener('click', () => { $('#etqLote', el).value = gerarLote(); atualizarEtiqueta(el); });
-  $('#btnImprimir', el).addEventListener('click', () => imprimirRascunho(el, 'bluetooth'));
+  $('#btnImprimir', el).addEventListener('click', () => imprimirRascunho(el));
   $('#btnOutras', el).addEventListener('click', () => abrirOutras((m) => imprimirRascunho(el, m)));
 }
 function montarConservacao(el) {
@@ -624,13 +694,13 @@ function atualizarEtiqueta(el) {
   b.textContent = rasc.qtd > 1 ? `Imprimir ${rasc.qtd}` : 'Imprimir';
   desenharPrevia($('#previa', el), reg);
 }
-async function imprimirRascunho(el, modo) {
+async function imprimirRascunho(el, modo = cfg().imp.via) {
   if (!rasc) return;
   const r = lerRascunho(el);
   if (!r.ok) { aviso('Confira a data e a hora.'); return; }
   if (r.original && r.original < soData(r.manip)) { aviso('Produto vencido: não etiquete.'); return; }
   const reg = registroDe(r);
-  const ok = await imprimirRegistro(reg, r.qtd, modo, $('#btnImprimir', el));
+  const ok = await imprimirRegistro(reg, r.qtd, modo, $('#btnImprimir', el), (m) => imprimirRascunho(el, m));
   if (!ok || modo === 'imagem') return;
   if (r.resp) { cfg().ultimoResp = r.resp; db.salvar('cfg'); }
   reg.impressoEm = new Date().toISOString();
@@ -639,7 +709,7 @@ async function imprimirRascunho(el, modo) {
   db.salvar('etiquetas');
   fecharFolhas();
   renderAba();
-  aviso(modo === 'bluetooth' ? (r.qtd > 1 ? `${r.qtd} etiquetas enviadas para a impressora` : 'Etiqueta enviada para a impressora') : 'Etiqueta registrada nas validades');
+  avisoImpressao(modo === 'bluetooth' ? (r.qtd > 1 ? `${r.qtd} etiquetas enviadas para a impressora` : 'Etiqueta enviada para a impressora') : 'Etiqueta registrada nas validades', modo);
 }
 
 // ================================================================ validades, baixa, detalhe e leitor
@@ -1023,6 +1093,8 @@ function pedirPin(m, ok) {
 function telaImpressora() {
   const i = cfg().imp;
   const el = abrirFolha({ titulo: 'Impressora', corpo: `
+    <fieldset class="campo"><legend>Forma de imprimir</legend><div class="segmento" role="group" aria-label="Forma de imprimir">${Object.entries(FORMAS_IMPRESSAO).map(([k, n]) => `<button type="button" data-via="${k}" aria-pressed="${i.via === k}">${n}</button>`).join('')}</div><p class="dica" id="impDicaVia" aria-live="polite"></p></fieldset>
+    <button type="button" class="btn btn-sec" id="impMaisRapido">Imprimir mais rápido</button>
     <div class="bloco"><div class="titulo-linha"><div><strong id="impNome">${impressora.disp ? esc(impressora.nome) : 'Nenhuma impressora'}</strong><br><span class="dica" id="impEstado"></span></div><div class="linha-botoes"><button type="button" class="btn btn-pri btn-p" id="impConectar">Conectar</button><button type="button" class="btn btn-sec btn-p" id="impEsquecer" ${impressora.disp ? '' : 'hidden'}>Esquecer</button></div></div></div>
     <label class="campo"><span>Modelo</span><select id="impModelo"><option value="mtp3-cupom">VT MTP-III · papel de cupom</option><option value="mtp3-etiqueta">VT MTP-III LBT · rolo de etiqueta</option><option value="mtp3-60x40-dir">VT MTP-III · etiqueta 60×40 (alinhada à direita)</option><option value="outra">Outra impressora</option></select></label>
     <div class="duas"><label class="campo"><span>Linguagem</span><select id="impLing"><option value="escpos">ESC/POS (cupom)</option><option value="tspl">TSPL (etiquetadora)</option><option value="zpl">ZPL (Zebra)</option><option value="cpcl">CPCL (portátil)</option></select></label>
@@ -1032,6 +1104,8 @@ function telaImpressora() {
       <div class="duas"><label class="campo"><span>Ajuste fino → direita</span><span class="com-unidade"><input id="impOffX" inputmode="decimal" value="${i.offX}"><em>mm</em></span></label><label class="campo"><span>Ajuste fino ↓ para baixo</span><span class="com-unidade"><input id="impOffY" inputmode="decimal" value="${i.offY}"><em>mm</em></span></label></div>
       <p class="dica">Use número negativo para ir para a esquerda. A posição principal fica em Etiqueta › Posição.</p>
       <div class="duas"><label class="campo"><span>Resolução</span><select id="impDpi"><option value="203">203 dpi</option><option value="300">300 dpi</option></select></label><label class="campo"><span>Escuridão (TSPL)</span><input id="impDens" inputmode="numeric" value="${i.densidade}"></label></div>
+      <label class="campo"><span>Velocidade do Bluetooth</span><select id="impVelocidade"><option value="rapida">Rápida</option><option value="normal">Normal</option><option value="segura">Segura</option><option value="personalizada" disabled>Personalizada</option></select></label>
+      <p class="dica">Se a etiqueta sair falhada ou riscada, escolha Segura.</p>
       <div class="duas"><label class="campo"><span>Pacote Bluetooth</span><span class="com-unidade"><input id="impPacote" inputmode="numeric" value="${i.pacote}"><em>bytes</em></span></label><label class="campo"><span>Pausa</span><span class="com-unidade"><input id="impPausa" inputmode="numeric" value="${i.pausa}"><em>ms</em></span></label></div>
       <label class="marcar"><input type="checkbox" id="impInverter" ${i.inverter ? 'checked' : ''}><span>Inverter preto e branco no TSPL</span></label>
       <label class="marcar"><input type="checkbox" id="impGsff" ${i.gsff ? 'checked' : ''}><span>Avançar até a próxima etiqueta pelo sensor (ESC/POS)</span></label>
@@ -1044,11 +1118,16 @@ function telaImpressora() {
     for (const [id, k] of Object.entries(campos)) $(`#${id}`, el).value = String(i[k]);
     $('#impInverter', el).checked = i.inverter;
     $('#impGsff', el).checked = i.gsff;
+    $('#impVelocidade', el).value = Object.keys(VELOCIDADES).find((k) => VELOCIDADES[k].pacote === Number(i.pacote) && VELOCIDADES[k].pausa === Number(i.pausa)) || 'personalizada';
+    $$('[data-via]', el).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.via === i.via)));
+    $('#impDicaVia', el).textContent = DICAS_IMPRESSAO[i.via];
   };
   el.__ajustes();
   const estado = () => { const lig = impressora.conectada(); $('#impNome', el).textContent = impressora.disp ? impressora.nome : 'Nenhuma impressora'; $('#impEstado', el).textContent = lig ? 'Conectada e pronta.' : impressora.disp ? 'Desconectada. Toque em conectar.' : impressora.temBluetooth() ? 'Ligue a impressora e toque em conectar.' : textoSemBluetooth(); $('#impConectar', el).textContent = lig ? 'Trocar' : 'Conectar'; $('#impEsquecer', el).hidden = !impressora.disp; };
   estado();
   el.__lista = estado;
+  $$('[data-via]', el).forEach((b) => b.addEventListener('click', () => escolherVia(b.dataset.via)));
+  $('#impMaisRapido', el).addEventListener('click', abrirImprimirRapido);
   $('#impConectar', el).addEventListener('click', async () => { await conectarManual(); estado(); });
   $('#impEsquecer', el).addEventListener('click', async () => { await impressora.esquecer(); i.id = ''; db.salvar('cfg'); estado(); atualizarTopo(); });
   $('#impTeste', el).addEventListener('click', (ev) => imprimirTeste(i.ling, ev.currentTarget));
@@ -1056,6 +1135,7 @@ function telaImpressora() {
   el.addEventListener('change', (ev) => {
     const id = ev.target.id;
     if (id === 'impModelo') { aplicarModelo(ev.target.value); aviso('Ajustes do modelo aplicados.'); }
+    else if (id === 'impVelocidade') { const v = VELOCIDADES[ev.target.value]; if (v) Object.assign(i, v); }
     else if (id === 'impTela') { cfg().telaLigada = ev.target.checked; manterTela(); }
     else if (id === 'impInverter') i.inverter = ev.target.checked;
     else if (id === 'impGsff') i.gsff = ev.target.checked;
@@ -1063,6 +1143,8 @@ function telaImpressora() {
       const k = { impLing: 'ling', impPapel: 'papel', impOffX: 'offX', impOffY: 'offY', impDpi: 'dpi', impDens: 'densidade', impPacote: 'pacote', impPausa: 'pausa' }[id];
       if (!k) return;
       i[k] = k === 'ling' ? ev.target.value : (num(ev.target.value) ?? i[k]);
+      if (k === 'pacote') i[k] = Math.max(1, Math.round(i[k]));
+      if (k === 'pausa') i[k] = Math.max(0, Math.round(i[k]));
     }
     conferirModelo();
     db.salvar('cfg');
@@ -1257,7 +1339,7 @@ function boasVindas() {
       <label class="campo"><span>Nome do restaurante</span><input id="bvNome" maxlength="32" value="${esc(cfg().estab.nome)}" placeholder="Sai no topo da etiqueta"></label><label class="campo"><span>CNPJ <em>opcional, para o relatório</em></span><input id="bvCnpj" maxlength="18" inputmode="numeric" value="${esc(cfg().estab.cnpj)}"></label>`;
     if (passo === 2) c.innerHTML = `${pontos()}<h2 class="titulo-aba" style="margin:0">Seus produtos</h2><p class="dica">Comece com ${produtosDaBiblioteca().length} produtos comuns de cozinha (frios, laticínios, carnes, preparações, molhos e mais) e ajuste os prazos com a nutricionista. Dá para cadastrar os seus depois.</p>
       <button type="button" class="opcao" data-bib="sim" aria-pressed="true"><strong>Usar a lista sugerida</strong><span>${produtosDaBiblioteca().length} produtos prontos para etiquetar</span></button><button type="button" class="opcao" data-bib="nao" aria-pressed="false"><strong>Começar vazio</strong><span>Cadastro os meus produtos</span></button>`;
-    if (passo === 3) c.innerHTML = `${pontos()}<h2 class="titulo-aba" style="margin:0">Sua impressora</h2><label class="campo"><span>Modelo</span><select id="bvModelo"><option value="mtp3-cupom">VT MTP-III · papel de cupom</option><option value="mtp3-etiqueta">VT MTP-III LBT · rolo de etiqueta</option><option value="mtp3-60x40-dir">VT MTP-III · etiqueta 60×40 (alinhada à direita)</option><option value="outra">Outra impressora</option></select></label><button type="button" class="btn btn-sec" id="bvConectar"><svg class="ic"><use href="#i-impressora"/></svg>Conectar agora</button><p class="dica">Dá para conectar depois em Mais › Impressora.</p>`;
+    if (passo === 3) c.innerHTML = `${pontos()}<h2 class="titulo-aba" style="margin:0">Sua impressora</h2><label class="campo"><span>Modelo</span><select id="bvModelo"><option value="mtp3-cupom">VT MTP-III · papel de cupom</option><option value="mtp3-etiqueta">VT MTP-III LBT · rolo de etiqueta</option><option value="mtp3-60x40-dir">VT MTP-III · etiqueta 60×40 (alinhada à direita)</option><option value="outra">Outra impressora</option></select></label><button type="button" class="btn btn-sec" id="bvConectar"><svg class="ic"><use href="#i-impressora"/></svg>Conectar agora</button><p class="dica">Imprime mais rápido por Bluetooth direto. Se a impressora não aparecer, use o app RawBT.</p><p class="dica">Dá para conectar depois em Mais › Impressora.</p>`;
     $('#bvSeguir', el).textContent = passo === 3 ? 'Começar' : 'Continuar';
     if (passo === 3) {
       el.__ajustes = () => { $('#bvModelo', el).value = cfg().imp.modelo; };
@@ -1280,24 +1362,25 @@ function boasVindas() {
 }
 
 // ================================================================ imprimir na hora (um toque)
-async function imprimirRapido(p, botao) {
+async function imprimirRapido(p, botao, modo = cfg().imp.via) {
   const tipo = p.tipo === 'preparado' ? 'preparado' : 'aberto';
   const m = modosDe(p, tipo)[0];
   if (!m) { abrirNovaEtiqueta(p); return; }
   const agora = new Date();
   const { vence, unidade } = calcular(agora, m[1], null);
   const reg = { id: novoId(), codigo: novoCodigo(), tipo, produtoId: p.id, nome: p.nome, conservacao: m[0], obs: p.obs || '', manip: agora.toISOString(), original: '', vence: vence.toISOString(), unidade, lote: '', peso: '', marca: p.marca || '', sif: p.sif || '', local: '', alergenicos: p.alergenicos || [], resp: usuario()?.nome || cfg().ultimoResp || '', respId: usuario()?.id || '', qtd: 1, impressoEm: '', baixa: null };
-  if (!(await imprimirRegistro(reg, 1, 'bluetooth', botao))) return;
+  if (!(await imprimirRegistro(reg, 1, modo, botao, (m) => imprimirRapido(p, botao, m))) || modo === 'imagem') return;
   reg.impressoEm = new Date().toISOString();
   db.etiquetas.unshift(reg);
   db.salvar('etiquetas');
   renderAba();
-  aviso(`${p.nome}: etiqueta impressa · vence ${textoVence(reg)}`);
+  avisoImpressao(`${p.nome}: etiqueta impressa · vence ${textoVence(reg)}`, modo);
 }
 
 // ================================================================ produção do dia e recebimento
 function abrirProducao() {
   if (!db.produtos.length) { aviso('Cadastre os produtos primeiro.'); return; }
+  prepararConexao();
   const qt = new Map();
   const tipoDe = (p) => (p.tipo === 'preparado' ? 'preparado' : 'aberto');
   const el = abrirFolha({ titulo: 'Produção do dia', sobre: 'Várias etiquetas de uma vez', corpo: `<p class="dica">Marque quantas etiquetas de cada produto. Todas saem com a hora de agora, o jeito de guardar principal e o responsável escolhido.</p>
@@ -1315,7 +1398,8 @@ function abrirProducao() {
   lista();
   $('#buscaProducao', el).addEventListener('input', lista);
   el.addEventListener('click', (ev) => { const b = ev.target.closest('[data-pq]'); if (!b) return; qt.set(b.dataset.pq, Math.max(0, Math.min(50, (qt.get(b.dataset.pq) || 0) + Number(b.dataset.d)))); lista(); });
-  $('#prodImprimir', el).addEventListener('click', async (ev) => {
+  const botao = $('#prodImprimir', el);
+  const imprimir = async (modo = cfg().imp.via) => {
     const agora = new Date();
     const regs = [];
     for (const [id, q] of qt) {
@@ -1329,18 +1413,29 @@ function abrirProducao() {
     if (!regs.length) return;
     const o = opcoesDesenho();
     const cv = document.createElement('canvas');
-    const bytes = juntar(regs.map((r) => montarBytes(desenharPrevia(cv, r), opImpressao(o, r.qtd))));
-    if (!(await enviarBluetooth(bytes, ev.currentTarget, (modo) => (modo === 'rawbt' ? viaRawBT(bytes) : aviso('A produção do dia sai por Bluetooth ou RawBT.'))))) return;
+    let imagens;
+    const bytes = juntar(regs.map((r) => {
+      const img = desenharPrevia(cv, r), op = opImpressao(o, r.qtd);
+      if (modo === 'sistema' || modo === 'imagem') {
+        const pagina = imagensImpressao(cv, op);
+        imagens ||= { ...pagina, urls: [] };
+        imagens.urls.push(...pagina.urls);
+      }
+      return montarBytes(img, op);
+    }));
+    if (!(await enviarImpressao({ bytes, imagens, botao, modo, outras: imprimir })) || modo === 'imagem') return;
     const em = new Date().toISOString();
     for (const r of regs) { r.impressoEm = em; db.etiquetas.unshift(r); }
     db.salvar('etiquetas');
     fecharFolhas();
     renderAba();
-    aviso(`${regs.reduce((n, r) => n + r.qtd, 0)} etiquetas da produção enviadas para a impressora`);
-  });
+    avisoImpressao(`${regs.reduce((n, r) => n + r.qtd, 0)} etiquetas da produção enviadas para a impressora`, modo);
+  };
+  botao.addEventListener('click', () => imprimir());
 }
 function abrirRecebimento() {
   if (!db.produtos.length) { aviso('Cadastre os produtos primeiro.'); return; }
+  prepararConexao();
   const ps = [...db.produtos].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   let cons = 'resfriado';
   const el = abrirFolha({ titulo: 'Receber mercadoria', sobre: 'Conferência na entrega', corpo: `
@@ -1353,7 +1448,7 @@ function abrirRecebimento() {
     <p class="erro" id="rcErro" hidden></p>`,
   rodape: '<button type="button" class="btn btn-sec" id="rcSalvar">Só registrar</button><button type="button" class="btn btn-pri btn-grande" id="rcImprimir">Registrar e etiquetar</button>' });
   el.addEventListener('click', (ev) => { const b = ev.target.closest('[data-rcons]'); if (!b) return; cons = b.dataset.rcons; $$('[data-rcons]', el).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); });
-  const registrar = async (etiquetar, botao) => {
+  const registrar = async (etiquetar, botao, modo = cfg().imp.via) => {
     const p = db.produtos.find((x) => x.id === $('#rcProd', el).value);
     const temp = num($('#rcTemp', el).value);
     const val = deISOData($('#rcVal', el).value);
@@ -1365,7 +1460,7 @@ function abrirRecebimento() {
     if (etiquetar) {
       const fim = fimDoDia(val);
       const reg = { id: novoId(), codigo: novoCodigo(), tipo: 'recebido', produtoId: p.id, nome: p.nome, conservacao: cons, obs: p.obs || '', manip: rec.em, original: '', vence: fim.toISOString(), unidade: 'd', lote: rec.lote, peso: rec.qtd, marca: p.marca || '', sif: p.sif || '', local: '', fornecedor: rec.fornecedor, alergenicos: p.alergenicos || [], resp: rec.por, respId: usuario()?.id || '', qtd: 1, impressoEm: '', baixa: null };
-      if (!(await imprimirRegistro(reg, 1, 'bluetooth', botao))) return;
+      if (!(await imprimirRegistro(reg, 1, modo, botao, (m) => registrar(etiquetar, botao, m))) || modo === 'imagem') return;
       reg.impressoEm = new Date().toISOString();
       db.etiquetas.unshift(reg);
       db.salvar('etiquetas');
@@ -1374,7 +1469,9 @@ function abrirRecebimento() {
     db.salvar('recebimentos');
     fecharFolhas();
     renderAba();
-    aviso(fora ? `${p.nome} recebido com temperatura acima do limite (${fmtTemp(temp)})` : `${p.nome} recebido${etiquetar ? ' e etiquetado' : ''}`);
+    const msg = fora ? `${p.nome} recebido com temperatura acima do limite (${fmtTemp(temp)})` : `${p.nome} recebido${etiquetar ? ' e etiquetado' : ''}`;
+    if (etiquetar) avisoImpressao(msg, modo);
+    else aviso(msg);
   };
   $('#rcSalvar', el).addEventListener('click', (ev) => registrar(false, ev.currentTarget));
   $('#rcImprimir', el).addEventListener('click', (ev) => registrar(true, ev.currentTarget));
@@ -1427,7 +1524,7 @@ document.addEventListener('click', (ev) => {
   const d = t.closest('[data-descartar]');
   if (d) { const e = achar(d.dataset.descartar); if (t.closest('.folha')) fecharFolha(); if (e) abrirDescarte(e); return; }
   const r = t.closest('[data-reimprimir]');
-  if (r) { const e = achar(r.dataset.reimprimir); if (e) imprimirRegistro(e, 1, 'bluetooth', r).then((ok) => ok && aviso(`${e.nome}: etiqueta reimpressa`)); return; }
+  if (r) { const e = achar(r.dataset.reimprimir); const modo = cfg().imp.via; if (e) imprimirRegistro(e, 1, modo, r).then((ok) => ok && avisoImpressao(`${e.nome}: etiqueta reimpressa`, modo)); return; }
   const des = t.closest('[data-desfazer]');
   if (des) { const e = achar(des.dataset.desfazer); if (t.closest('.folha')) fecharFolha(); if (e) { e.baixa = null; db.salvar('etiquetas'); renderAba(); aviso(`${e.nome} voltou para em uso`); } return; }
   const det = t.closest('[data-detalhe]');
@@ -1511,7 +1608,7 @@ if (new URLSearchParams(location.search).has('demo')) {
 }
 irPara('inicio');
 if (!cfg().configurado && !db.produtos.length) boasVindas();
-if (cfg().imp.id && impressora.temBluetooth()) impressora.lembrar(cfg().imp.id).then(atualizarTopo);
+prepararConexao();
 if (location.hash.startsWith('#e=')) { const h = location.hash; history.replaceState(null, '', location.pathname); tratarCodigo(h, false); }
 manterTela();
 verificarRelogio();
