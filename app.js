@@ -6,6 +6,7 @@ import { TAMANHOS, desenhar, desenharTeste, paraBits, pintarBits, fazerQR, coloc
 import { impressora, serial, montarBytes, viaRawBT, viaSistema, juntar } from './impressora.js';
 import { ligarLeitor } from './leitor.js';
 import { carregarDemonstracao } from './demo.js';
+import { fotosDisponiveis, salvarFoto, lerFoto, todasFotos, apagarFotosAntes, limparFotos, restaurarFotos, comprimirFoto, espacoAcabando } from './fotos.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -934,8 +935,8 @@ function renderControles() {
     c.innerHTML = db.checklists.map((ck) => {
       const exs = db.execucoes.filter((x) => x.checklistId === ck.id).sort((a, b) => b.em.localeCompare(a.em));
       const hoje = exs.find((x) => diasEntre(new Date(x.em), agora) === 0);
-      const st = hoje ? `<span class="tag verde">Feito ${horaCurta(new Date(hoje.em))}</span>` : ck.diario ? '<span class="tag">Pendente</span>' : '';
-      return `<div class="item"><div class="item-topo"><span class="item-nome">${esc(ck.nome)}</span>${st}</div><span class="item-meta">${ck.itens.length} itens${ck.diario ? ' · todo dia' : ''}${exs[0] ? ` · último ${dataHoraCurta(new Date(exs[0].em))}${exs[0].por ? ` por ${esc(exs[0].por)}` : ''}` : ''}</span><div class="item-acoes"><button type="button" class="btn btn-pri btn-p" data-fazer-check="${ck.id}">Fazer agora</button><button type="button" class="btn btn-sec btn-p" data-editar-check="${ck.id}">Editar</button></div></div>`;
+      const st = hoje ? `<button type="button" class="tag verde check-feito" data-ver-check="${esc(hoje.id)}">Feito ${horaCurta(new Date(hoje.em))}</button>` : ck.diario ? '<span class="tag">Pendente</span>' : '';
+      return `<div class="item"><div class="item-topo"><span class="item-nome">${esc(ck.nome)}</span>${st}</div><span class="item-meta">${ck.itens.length} itens${ck.diario ? ' · todo dia' : ''}</span>${exs[0] ? `<button type="button" class="item-meta check-ultimo" data-ver-check="${esc(exs[0].id)}">Último: ${dataHoraCurta(new Date(exs[0].em))}${exs[0].por ? ` por ${esc(exs[0].por)}` : ''}</button>` : ''}<div class="item-acoes"><button type="button" class="btn btn-pri btn-p" data-fazer-check="${ck.id}">Fazer agora</button><button type="button" class="btn btn-sec btn-p" data-editar-check="${ck.id}">Editar</button></div></div>`;
     }).join('') + '<button type="button" class="btn btn-sec btn-largo" data-acao="novo-check"><svg class="ic"><use href="#i-adic"/></svg>Criar checklist</button>';
   }
 }
@@ -996,25 +997,92 @@ function abrirEquip(eq = null) {
   });
   $('#eqExcluir', el)?.addEventListener('click', () => autorizarGerente('Excluir', () => { const i = db.equipamentos.indexOf(eq); db.equipamentos.splice(i, 1); db.salvar('equipamentos'); fecharFolha(); renderAba(); aviso(`${eq.nome} excluído`, { rotulo: 'Desfazer', fn: () => { db.equipamentos.splice(i, 0, eq); db.salvar('equipamentos'); renderAba(); } }); }));
 }
-function fazerChecklist(ck) {
-  const resp = ck.itens.map(() => ({ ok: null, obs: '' }));
-  const el = abrirFolha({ titulo: ck.nome, sobre: `${usuario()?.nome || 'Checklist'} · ${dataHoraCurta(new Date())}`, corpo: `<div class="lista">${ck.itens.map((t, i) => `<div class="check-item" data-i="${i}"><p>${esc(t)}<input class="obs-item" data-obs="${i}" maxlength="80" placeholder="O que aconteceu?" hidden style="margin-top:8px"></p><div class="check-botoes"><button type="button" data-v="sim" data-item="${i}" aria-label="Feito" aria-pressed="false"><svg><use href="#i-check"/></svg></button><button type="button" data-v="nao" data-item="${i}" aria-label="Não feito" aria-pressed="false"><svg><use href="#i-x"/></svg></button></div></div>`).join('')}</div>`,
-    rodape: '<button type="button" class="btn btn-pri btn-grande" id="ckConcluir" disabled>Concluir</button>' });
+const AVISO_ESPACO = 'O espaço do aparelho está acabando. Faça a cópia de segurança e apague fotos antigas.';
+async function fazerChecklist(ck) {
+  const aceitaFotos = await fotosDisponiveis();
+  const resp = ck.itens.map(() => ({ ok: null, obs: '', blob: null, url: '', preparando: false }));
+  const el = abrirFolha({ titulo: ck.nome, sobre: `${usuario()?.nome || 'Checklist'} · ${dataHoraCurta(new Date())}`, corpo: `<fieldset class="check-campos"><div class="lista">${ck.itens.map((t, i) => `<div class="check-item check-registro" data-i="${i}"><div class="check-linha"><p>${esc(t)}</p><div class="check-botoes"><button type="button" data-v="sim" data-item="${i}" aria-label="${esc(`Sim: ${t}`)}" aria-pressed="false">Sim</button><button type="button" data-v="nao" data-item="${i}" aria-label="${esc(`Não: ${t}`)}" aria-pressed="false">Não</button></div></div><label class="campo"><span>Observação <em>opcional</em></span><input class="obs-item" data-obs="${i}" maxlength="80" placeholder="Observação"></label>${aceitaFotos ? `<div class="check-foto"><img class="foto-mini" data-previa="${i}" alt="${esc(`Foto: ${t}`)}" hidden><button type="button" class="btn btn-sec btn-p" data-escolher-foto="${i}">Tirar foto</button><button type="button" class="btn btn-sec btn-p" data-tirar-foto="${i}" hidden>Remover</button><input type="file" accept="image/*" capture="environment" data-arquivo-foto="${i}" hidden></div>` : ''}</div>`).join('')}</div></fieldset>`,
+    rodape: '<button type="button" class="btn btn-pri btn-grande" id="ckConcluir" disabled>Concluir</button>',
+    aoFechar: () => resp.forEach((r) => { if (r.url) URL.revokeObjectURL(r.url); }) });
+  espacoAcabando().then((acabando) => { if (acabando && el.isConnected) aviso(AVISO_ESPACO); });
+  const atualizar = () => { $('#ckConcluir', el).disabled = resp.some((r) => r.ok === null || r.preparando); };
   el.addEventListener('click', (ev) => {
+    const escolher = ev.target.closest('[data-escolher-foto]');
+    if (escolher) { $(`[data-arquivo-foto="${escolher.dataset.escolherFoto}"]`, el).click(); return; }
+    const tirar = ev.target.closest('[data-tirar-foto]');
+    if (tirar) { tirarFotoChecklist(el, resp, Number(tirar.dataset.tirarFoto)); return; }
     const b = ev.target.closest('[data-item]');
     if (!b) return;
     const i = Number(b.dataset.item);
     resp[i].ok = b.dataset.v === 'sim';
     $$(`[data-item="${i}"]`, el).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-    $(`[data-obs="${i}"]`, el).hidden = resp[i].ok;
-    $('#ckConcluir', el).disabled = resp.some((r) => r.ok === null);
+    atualizar();
   });
-  $('#ckConcluir', el).addEventListener('click', () => {
-    resp.forEach((r, i) => { r.obs = $(`[data-obs="${i}"]`, el).value.trim(); });
-    db.execucoes.unshift({ id: novoId(), checklistId: ck.id, nome: ck.nome, em: new Date().toISOString(), por: usuario()?.nome || cfg().ultimoResp || '', itens: ck.itens.map((t, i) => ({ texto: t, ok: resp[i].ok, obs: resp[i].obs })) });
-    db.salvar('execucoes'); fecharFolha(); renderAba();
-    const nao = resp.filter((r) => !r.ok).length;
-    aviso(nao ? `${ck.nome} registrado com ${nao} ${nao === 1 ? 'item não feito' : 'itens não feitos'}` : `${ck.nome} concluído`);
+  el.addEventListener('change', (ev) => escolherFotoChecklist(el, resp, ev.target.closest('[data-arquivo-foto]'), atualizar));
+  $('#ckConcluir', el).addEventListener('click', () => concluirChecklist(ck, el, resp));
+}
+function tirarFotoChecklist(el, resp, i) {
+  const r = resp[i];
+  if (r.url) URL.revokeObjectURL(r.url);
+  r.blob = null; r.url = '';
+  const previa = $(`[data-previa="${i}"]`, el);
+  previa.hidden = true; previa.removeAttribute('src');
+  $(`[data-tirar-foto="${i}"]`, el).hidden = true;
+  $(`[data-escolher-foto="${i}"]`, el).textContent = 'Tirar foto';
+}
+async function escolherFotoChecklist(el, resp, campo, atualizar) {
+  const file = campo?.files?.[0];
+  if (!file) return;
+  campo.value = '';
+  const i = Number(campo.dataset.arquivoFoto), r = resp[i];
+  const escolher = $(`[data-escolher-foto="${i}"]`, el), tirar = $(`[data-tirar-foto="${i}"]`, el);
+  r.preparando = true; escolher.disabled = true; tirar.disabled = true; atualizar();
+  try {
+    const blob = await comprimirFoto(file);
+    if (!el.isConnected) return;
+    const url = URL.createObjectURL(blob);
+    if (r.url) URL.revokeObjectURL(r.url);
+    r.blob = blob; r.url = url;
+    const previa = $(`[data-previa="${i}"]`, el);
+    previa.src = url; previa.hidden = false; tirar.hidden = false; escolher.textContent = 'Trocar foto';
+  } catch { if (el.isConnected) aviso('Não deu para abrir a foto. Escolha outra.'); }
+  finally { r.preparando = false; escolher.disabled = false; tirar.disabled = false; atualizar(); }
+}
+async function concluirChecklist(ck, el, resp) {
+  if ($('#ckConcluir', el).disabled) return;
+  $('#ckConcluir', el).disabled = true; $('.check-campos', el).disabled = true;
+  resp.forEach((r, i) => { r.obs = $(`[data-obs="${i}"]`, el).value.trim(); });
+  const execucao = { id: novoId(), checklistId: ck.id, nome: ck.nome, em: new Date().toISOString(), por: usuario()?.nome || cfg().ultimoResp || '', itens: ck.itens.map((t, i) => ({ texto: t, ok: resp[i].ok, obs: resp[i].obs })) };
+  let falhou = false, guardou = false;
+  for (const [i, r] of resp.entries()) {
+    if (!r.blob) continue;
+    const id = novoId();
+    try {
+      await salvarFoto({ id, execId: execucao.id, item: i, em: execucao.em, blob: r.blob });
+      execucao.itens[i].fotoId = id; guardou = true;
+    } catch { falhou = true; }
+  }
+  db.execucoes.unshift(execucao); db.salvar('execucoes');
+  if (pilha[pilha.length - 1]?.el === el) fecharFolha();
+  renderAba();
+  const nao = resp.filter((r) => !r.ok).length;
+  const acabando = guardou && await espacoAcabando();
+  aviso([falhou ? 'Não deu para guardar a foto: o espaço acabou.' : '', acabando ? AVISO_ESPACO : ''].filter(Boolean).join(' ') || (nao ? `${ck.nome} registrado com ${nao} ${nao === 1 ? 'item não feito' : 'itens não feitos'}` : `${ck.nome} concluído`));
+}
+function verChecklist(execucao) {
+  const urls = [];
+  const el = abrirFolha({ titulo: execucao.nome, sobre: `${dataHoraCurta(new Date(execucao.em))}${execucao.por ? ` · ${execucao.por}` : ''}`, corpo: `<div class="lista">${execucao.itens.map((item, i) => `<div class="check-item check-registro"><div class="check-linha"><p>${esc(item.texto)}</p><span class="tag ${item.ok ? 'verde' : 'vermelho'}">${item.ok ? 'Sim' : 'Não'}</span></div>${item.obs ? `<p class="check-observacao">${esc(item.obs)}</p>` : ''}${item.fotoId ? `<div class="dica" data-foto-detalhe="${i}">Carregando foto…</div>` : ''}</div>`).join('')}</div>`,
+    aoFechar: () => urls.forEach((url) => URL.revokeObjectURL(url)) });
+  execucao.itens.forEach(async (item, i) => {
+    if (!item.fotoId) return;
+    const area = $(`[data-foto-detalhe="${i}"]`, el);
+    try {
+      const blob = await lerFoto(item.fotoId);
+      if (!el.isConnected) return;
+      if (!blob) throw new Error('sem foto');
+      const url = URL.createObjectURL(blob); urls.push(url);
+      area.innerHTML = `<img class="foto-detalhe" src="${esc(url)}" alt="${esc(`Foto: ${item.texto}`)}">`;
+    } catch { if (el.isConnected) area.textContent = 'Foto indisponível neste aparelho.'; }
   });
 }
 function editarChecklist(ck = null) {
@@ -1436,20 +1504,81 @@ function telaEstab() {
   $('#esLogoTirar', el).addEventListener('click', () => { e.logo = ''; db.salvar('cfg'); carregarLogo(); $('#esLogoPrev', el).style.display = 'none'; $('#esLogoTirar', el).hidden = true; });
   el.addEventListener('input', () => { Object.assign(e, { nome: $('#esNome', el).value.trim(), cnpj: $('#esCnpj', el).value.trim(), endereco: $('#esEnd', el).value.trim(), telefone: $('#esTel', el).value.trim() }); db.salvar('cfg'); });
 }
-function telaCopia() {
+function fotoParaCopia({ id, execId, item, em, blob }) {
+  return new Promise((resolve, reject) => {
+    const leitor = new FileReader();
+    leitor.onload = () => resolve({ id, execId, item, em, tipo: blob.type, dados: leitor.result.split(',')[1] });
+    leitor.onerror = () => reject(leitor.error);
+    leitor.readAsDataURL(blob);
+  });
+}
+async function dicaFotos(el, aceitaFotos) {
+  const fotos = aceitaFotos ? await todasFotos().catch(() => null) : [];
+  let espaco;
+  try { espaco = await navigator.storage?.estimate?.(); } catch { /* sem medição */ }
+  const total = fotos ? `${fotos.length} ${fotos.length === 1 ? 'foto' : 'fotos'}` : 'Fotos indisponíveis';
+  const uso = Number.isFinite(espaco?.usage) ? `${(espaco.usage / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB usados pelo app` : 'espaço usado indisponível';
+  $('#cpEspaco', el).textContent = `${total} · ${uso}.`;
+}
+async function telaCopia() {
+  const aceitaFotos = await fotosDisponiveis();
   const el = abrirFolha({ titulo: 'Cópia de segurança', corpo: `<p class="dica">Tudo fica guardado neste aparelho. Salve uma cópia de vez em quando e use para passar os dados para outro celular ou tablet.</p>
-    <button type="button" class="btn btn-pri" id="cpSalvar">Salvar cópia</button><label class="btn btn-sec" for="cpRestaurar">Restaurar cópia</label><input id="cpRestaurar" type="file" accept="application/json,.json" hidden>` });
-  $('#cpSalvar', el).addEventListener('click', () => { const url = URL.createObjectURL(new Blob([JSON.stringify(db.tudo())], { type: 'application/json' })); baixar(url, `porto-etiquetas-copia-${paraISOData(new Date())}.json`); setTimeout(() => URL.revokeObjectURL(url), 10000); });
+    <label class="marcar"><input type="checkbox" id="cpFotos" ${aceitaFotos ? '' : 'disabled'}><span>Incluir as fotos dos checklists (o arquivo fica maior)</span></label>
+    <button type="button" class="btn btn-pri" id="cpSalvar">Salvar cópia</button><label class="btn btn-sec" for="cpRestaurar">Restaurar cópia</label><input id="cpRestaurar" type="file" accept="application/json,.json" hidden>
+    <p class="dica" id="cpEspaco">Contando fotos…</p><button type="button" class="btn btn-perigo" id="cpApagarFotos" ${aceitaFotos ? '' : 'disabled'}>Apagar fotos de mais de 90 dias</button>` });
+  dicaFotos(el, aceitaFotos);
+  const ocupar = (ocupado) => {
+    $('#cpSalvar', el).disabled = ocupado; $('#cpRestaurar', el).disabled = ocupado;
+    $('#cpFotos', el).disabled = ocupado || !aceitaFotos; $('#cpApagarFotos', el).disabled = ocupado || !aceitaFotos;
+  };
+  $('#cpSalvar', el).addEventListener('click', async () => {
+    ocupar(true);
+    try {
+      const dados = db.tudo();
+      if ($('#cpFotos', el).checked) {
+        dados.fotos = [];
+        for (const foto of await todasFotos()) dados.fotos.push(await fotoParaCopia(foto));
+      }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(dados)], { type: 'application/json' }));
+      baixar(url, `porto-etiquetas-copia-${paraISOData(new Date())}.json`);
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch { aviso('Não deu para salvar a cópia. Tente de novo.'); }
+    finally { ocupar(false); }
+  });
   $('#cpRestaurar', el).addEventListener('change', async (ev) => {
     const arq = ev.target.files?.[0];
     ev.target.value = '';
     if (!arq) return;
     autorizarGerente('Trocar os dados', async () => {
-      try { db.restaurar(JSON.parse(await arq.text())); await migrarPins(); fecharFolhas(); renderAba(); aviso(`Cópia restaurada: ${db.produtos.length} produtos e ${db.etiquetas.length} etiquetas`); } catch { aviso('Esse arquivo não é uma cópia deste app.'); }
+      ocupar(true);
+      try {
+        let dados;
+        try { dados = JSON.parse(await arq.text()); db.restaurar(dados); await migrarPins(); }
+        catch { aviso('Esse arquivo não é uma cópia deste app.'); return; }
+        let falhou = false;
+        if (dados.fotos?.length) { try { await restaurarFotos(dados.fotos); } catch { falhou = true; } }
+        fecharFolhas(); renderAba();
+        aviso(falhou ? 'Cópia restaurada, mas não deu para guardar as fotos neste aparelho.' : `Cópia restaurada: ${db.produtos.length} produtos e ${db.etiquetas.length} etiquetas`);
+      } finally { ocupar(false); }
+    });
+  });
+  let certeza = false;
+  $('#cpApagarFotos', el).addEventListener('click', (ev) => {
+    const botao = ev.currentTarget;
+    if (!certeza) { certeza = true; botao.textContent = 'Toque de novo para apagar fotos antigas'; return; }
+    autorizarGerente('Apagar fotos', async () => {
+      ocupar(true);
+      try {
+        const quantas = await apagarFotosAntes(somarDias(new Date(), -90).toISOString());
+        aviso(`${quantas} ${quantas === 1 ? 'foto apagada' : 'fotos apagadas'}.`);
+        await dicaFotos(el, aceitaFotos);
+      } catch { aviso('Não deu para apagar as fotos. Tente de novo.'); }
+      finally { certeza = false; botao.textContent = 'Apagar fotos de mais de 90 dias'; ocupar(false); }
     });
   });
 }
-function apagarTudo() {
+async function apagarTudo() {
+  try { await limparFotos(); } catch { aviso('Não deu para apagar as fotos. Tente de novo.'); return; }
   for (const k of Object.keys(localStorage)) if (k.startsWith('etq2.')) localStorage.removeItem(k);
   location.replace(location.pathname);
 }
@@ -1516,7 +1645,7 @@ function telaRelatorios() {
     if (c.dataset.csv === 'perdas') baixarCSV(`perdas-${dia}.csv`, [['data', 'produto', 'cópias', 'motivo', 'peso_kg', 'valor_rs', 'por', 'obs'], ...d.perdas.map((e) => { const p = db.produtos.find((x) => x.id === e.produtoId); return [dataHoraCurta(new Date(e.baixa.em)), e.nome, e.baixa.qtd, MOTIVOS[e.baixa.motivo], e.baixa.pesoKg ?? '', p?.custoKg && e.baixa.pesoKg ? (p.custoKg * e.baixa.pesoKg).toFixed(2).replace('.', ',') : '', e.baixa.por, e.baixa.obs]; })]);
     if (c.dataset.csv === 'temperaturas') baixarCSV(`temperaturas-${dia}.csv`, [['data', 'equipamento', 'temperatura', 'faixa', 'fora', 'ação', 'por', 'verificado por', 'verificado em'], ...d.temps.map((t) => { const eq = db.equipamentos.find((x) => x.id === t.equipId); return [dataHoraCurta(new Date(t.em)), nomeEquip(t.equipId), String(t.valor).replace('.', ','), eq ? faixaTxt(eq) : '', t.fora ? 'sim' : 'não', t.acao, t.por, t.verificadoPor || '', t.verificadoEm ? dataHoraCurta(new Date(t.verificadoEm)) : '']; })]);
     if (c.dataset.csv === 'recebimentos') baixarCSV(`recebimentos-${dia}.csv`, [['data', 'produto', 'fornecedor', 'nf', 'temperatura', 'acima_do_limite', 'quantidade', 'lote', 'validade', 'embalagem_ok', 'sif_ok', 'por', 'verificado por', 'verificado em'], ...db.recebimentos.filter((r) => { const x = new Date(r.em); return x >= d.ini && x <= d.fim; }).map((r) => [dataHoraCurta(new Date(r.em)), r.nome, r.fornecedor, r.nf, r.temp ?? '', r.fora ? 'sim' : 'não', r.qtd, r.lote, r.validade, r.embalagemOk ? 'sim' : 'não', r.sifOk ? 'sim' : 'não', r.por, r.verificadoPor || '', r.verificadoEm ? dataHoraCurta(new Date(r.verificadoEm)) : ''])]);
-    if (c.dataset.csv === 'checklists') baixarCSV(`checklists-${dia}.csv`, [['data', 'checklist', 'item', 'feito', 'obs', 'por'], ...d.checks.flatMap((x) => x.itens.map((i) => [dataHoraCurta(new Date(x.em)), x.nome, i.texto, i.ok ? 'sim' : 'não', i.obs, x.por]))]);
+    if (c.dataset.csv === 'checklists') baixarCSV(`checklists-${dia}.csv`, [['data', 'checklist', 'item', 'feito', 'obs', 'por', 'foto'], ...d.checks.flatMap((x) => x.itens.map((i) => [dataHoraCurta(new Date(x.em)), x.nome, i.texto, i.ok ? 'sim' : 'não', i.obs, x.por, i.fotoId ? 'sim' : 'não']))]);
   });
   $('#relPdf', el).addEventListener('click', () => {
     const d = dados();
@@ -1528,7 +1657,7 @@ function telaRelatorios() {
       <div class="rel-resumo"><div><strong>${d.etq.reduce((n, x) => n + (x.qtd || 1), 0)}</strong>etiquetas</div><div><strong>${d.perdas.length}</strong>descartes${d.p.valor ? ` (${moeda(d.p.valor)})` : ''}</div><div><strong>${d.temps.length}</strong>temperaturas (${d.temps.filter((t) => t.fora).length} fora)</div><div><strong>${d.checks.length}</strong>checklists</div></div>
       <h2>Etiquetas emitidas (RDC 216/2004, itens 4.8.6 e 4.8.18)</h2>${tab(['Impressa', 'Produto', 'Tipo', 'Aberto ou preparado', 'Validade', 'Lote', 'Responsável'], d.etq.map((x) => [dataHoraCurta(new Date(x.impressoEm)), x.nome, TIPOS[x.tipo]?.nome, dataHoraCurta(new Date(x.manip)), textoVence(x), x.lote, x.resp]))}
       <h2>Temperaturas dos equipamentos</h2>${tab(['Data', 'Equipamento', 'Medida', 'Faixa', 'Situação', 'Ação corretiva', 'Por', 'Conferido'], d.temps.map((t) => { const eq = db.equipamentos.find((x) => x.id === t.equipId); return [dataHoraCurta(new Date(t.em)), nomeEquip(t.equipId), fmtTemp(t.valor), eq ? faixaTxt(eq) : '', t.fora ? 'FORA' : 'ok', t.acao, t.por, conferencia(t)]; }))}
-      <h2>Checklists</h2>${tab(['Data', 'Checklist', 'Itens feitos', 'Não feitos', 'Por'], d.checks.map((x) => [dataHoraCurta(new Date(x.em)), x.nome, x.itens.filter((i) => i.ok).length, x.itens.filter((i) => !i.ok).map((i) => i.texto + (i.obs ? ` (${i.obs})` : '')).join('; '), x.por]))}
+      <h2>Checklists</h2>${tab(['Data', 'Checklist', 'Item', 'Feito', 'Observação', 'Por'], d.checks.flatMap((x) => x.itens.map((i) => [dataHoraCurta(new Date(x.em)), x.nome, i.texto + (i.fotoId ? ' (foto)' : ''), i.ok ? 'Sim' : 'Não', i.obs, x.por])))}
       <h2>Recebimento de mercadorias</h2>${tab(['Data', 'Produto', 'Fornecedor', 'NF', 'Temperatura', 'Lote', 'Validade', 'Conferência', 'Por', 'Conferido'], db.recebimentos.filter((r) => { const x = new Date(r.em); return x >= d.ini && x <= d.fim; }).map((r) => [dataHoraCurta(new Date(r.em)), r.nome, r.fornecedor, r.nf, r.temp !== null && r.temp !== undefined ? fmtTemp(r.temp) + (r.fora ? ' (acima)' : '') : '', r.lote, r.validade ? dataCurta(deISOData(r.validade)) : '', [r.embalagemOk ? 'embalagem ok' : 'embalagem com problema', r.sifOk ? 'SIF ok' : 'sem SIF'].join(', '), r.por, conferencia(r)]))}
       <h2>Descartes</h2>${tab(['Data', 'Produto', 'Cópias', 'Motivo', 'Peso', 'Por'], d.perdas.map((x) => [dataHoraCurta(new Date(x.baixa.em)), x.nome, x.baixa.qtd, MOTIVOS[x.baixa.motivo], x.baixa.pesoKg ? fmtKg(x.baixa.pesoKg) : '', x.baixa.por]))}
       <div class="rel-assinaturas">${['Responsável pelo estabelecimento', 'Visto do responsável técnico'].map((titulo) => `<div class="rel-assinatura"><h2>${esc(titulo)}</h2><div class="rel-assinatura-campos"><span>Nome <i></i></span><span>Assinatura <i></i></span><span>Data ___/___/______</span></div></div>`).join('')}<p>Registros verificados, datados e rubricados (Portaria SES/RS 799/2023).</p></div>
@@ -1753,6 +1882,8 @@ document.addEventListener('click', (ev) => {
   if (eqb) { abrirEquip(db.equipamentos.find((x) => x.id === eqb.dataset.editarEquip)); return; }
   const fc = t.closest('[data-fazer-check]');
   if (fc) { fazerChecklist(db.checklists.find((x) => x.id === fc.dataset.fazerCheck)); return; }
+  const vc = t.closest('[data-ver-check]');
+  if (vc) { const execucao = db.execucoes.find((x) => x.id === vc.dataset.verCheck); if (execucao) verChecklist(execucao); return; }
   const ec = t.closest('[data-editar-check]');
   if (ec) { editarChecklist(db.checklists.find((x) => x.id === ec.dataset.editarCheck)); return; }
   const m = t.closest('[data-mais]');

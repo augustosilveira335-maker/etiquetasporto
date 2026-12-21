@@ -333,6 +333,17 @@ input:focus, select:focus, textarea:focus { border-color: var(--s400); box-shado
 .check-botoes button { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--p-cinza); display: grid; place-items: center; padding: 0; color: var(--mudo); }
 .check-botoes button[aria-pressed=true][data-v=sim] { background: var(--ok); color: #fff; }
 .check-botoes button[aria-pressed=true][data-v=nao] { background: var(--erro); color: #fff; }
+.check-feito { border: 0; cursor: pointer; min-height: 36px; }
+.check-ultimo { display: block; border: 0; padding: 8px 0; background: none; text-align: left; text-decoration: underline; cursor: pointer; }
+.check-campos { min-width: 0; border: 0; margin: 0; padding: 0; }
+.check-registro { display: grid; }
+.check-linha { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.check-linha p { min-width: 0; overflow-wrap: anywhere; }
+.check-registro .check-botoes button { width: auto; min-width: 44px; padding: 0 10px; border-radius: 8px; font-weight: 600; }
+.check-foto { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.foto-mini { width: 80px; height: 80px; object-fit: cover; border-radius: 8px; }
+.foto-detalhe { display: block; max-width: 100%; max-height: 360px; border-radius: 8px; }
+.check-registro .check-observacao { font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---------- detalhe, relatórios, leitor, pin, boas-vindas */
 .detalhe { background: var(--cartao); border-radius: var(--raio); padding: 16px; display: grid; gap: 10px; box-shadow: var(--sombra); }
