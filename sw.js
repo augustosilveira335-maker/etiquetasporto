@@ -1,10 +1,11 @@
 // Funciona sem internet: guarda o app no aparelho. Rede primeiro (pega atualização), cache quando estiver sem sinal.
-const VERSAO = 'porto-etiquetas-v6';
-const ARQUIVOS = ['./', 'index.html', 'estilo.css?v=6', 'app.js?v=6', 'dados.js', 'etiqueta.js', 'impressora.js', 'leitor.js', 'demo.js', 'manifest.webmanifest',
+const VERSAO = 'porto-etiquetas-v7';
+const ARQUIVOS = ['./', 'index.html', 'estilo.css?v=7', 'app.js?v=7', 'dados.js', 'etiqueta.js', 'impressora.js', 'leitor.js', 'demo.js', 'manifest.webmanifest',
   'vendor/qrcode.js', 'vendor/jsQR.js', 'marca/porto-logo-branco.png', 'marca/porto-selo-96.png', 'icone-192.png', 'icone-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSAO).then((c) => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));
+  // 'reload' ignora o cache do navegador: a versão nova não mistura arquivos antigos
+  e.waitUntil(caches.open(VERSAO).then((c) => c.addAll(ARQUIVOS.map((a) => new Request(a, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -14,8 +15,10 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   if (new URL(e.request.url).origin !== self.location.origin) return;
+  // módulos sem número de versão (dados.js, impressora.js...) sempre conferidos com o servidor
+  const pedido = e.request.mode === 'navigate' ? e.request : new Request(e.request, { cache: 'no-cache' });
   e.respondWith(
-    fetch(e.request)
+    fetch(pedido)
       .then((r) => {
         if (r.ok) { const copia = r.clone(); caches.open(VERSAO).then((c) => c.put(e.request, copia)); }
         return r;
