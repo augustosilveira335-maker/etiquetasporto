@@ -16,7 +16,7 @@ const num = (v) => { const n = Number(String(v ?? '').trim().replace(',', '.'));
 const NOMES_LING = { escpos: 'ESC/POS', tspl: 'TSPL', zpl: 'ZPL', cpcl: 'CPCL' };
 const MOTIVOS = { usado: 'Usado', vencido: 'Venceu', estragado: 'Estragou', sobra: 'Sobra descartada', outro: 'Outro motivo' };
 const MODELOS = {
-  'mtp3-cupom': { ling: 'escpos', papel: 80, tamanho: 'c80', avanco: 12, gsff: false },
+  'mtp3-cupom': { ling: 'escpos', papel: 80, tamanho: 'c80', avanco: 15, gsff: false },
   'mtp3-etiqueta': { ling: 'tspl', papel: 80, tamanho: '50x40', gap: 2, avanco: 0 },
 };
 const icone = (id, cls = '') => `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
@@ -197,7 +197,7 @@ async function imprimirRegistro(e, qtd, modo, botao) {
   const cv = document.createElement('canvas');
   const img = desenharPrevia(cv, e);
   if (modo === 'imagem') { baixar(cv.toDataURL('image/png'), `etiqueta-${normal(e.nome).replace(/[^a-z0-9]+/g, '-')}.png`); return true; }
-  if (modo === 'sistema') { await viaSistema(Array(qtd).fill(cv.toDataURL('image/png')), o.w, o.h); return true; }
+  if (modo === 'sistema') { await viaSistema(Array(qtd).fill(cv.toDataURL('image/png')), o.w, o.h, Number(cfg().imp.avanco) || 0); return true; }
   const bytes = montarBytes(img, opImpressao(o, qtd));
   if (modo === 'rawbt') { viaRawBT(bytes); return true; }
   return enviarBluetooth(bytes, botao, (m) => imprimirRegistro(e, qtd, m));
@@ -941,7 +941,8 @@ function telaEtiqueta() {
   const CAMPOS = [['logo', 'Logo do restaurante (em Estabelecimento)'], ['estab', 'Nome do estabelecimento'], ['alergenicos', 'Alergênicos (CONTÉM)'], ['temperatura', 'Temperatura de conservação'], ['original', 'Validade da embalagem'], ['lote', 'Lote'], ['peso', 'Peso'], ['marca', 'Marca'], ['sif', 'SIF'], ['local', 'Onde fica guardado'], ['resp', 'Responsável'], ['obs', 'Observação do produto'], ['qr', 'QR code para rastrear e dar baixa']];
   const el = abrirFolha({ titulo: 'Etiqueta', sobre: 'Tamanho e o que sai impresso', corpo: `
     <label class="campo"><span>Tamanho</span><select id="etTam">${Object.entries(TAMANHOS).map(([k, t]) => `<option value="${k}" ${k === i.tamanho ? 'selected' : ''}>${t.nome}</option>`).join('')}</select></label>
-    <div class="duas"><label class="campo"><span>Espaço entre etiquetas</span><span class="com-unidade"><input id="etGap" inputmode="decimal" value="${i.gap}"><em>mm</em></span></label><label class="campo"><span>Avanço no fim</span><span class="com-unidade"><input id="etAvanco" inputmode="numeric" value="${i.avanco}"><em>mm</em></span></label></div>
+    <div class="duas"><label class="campo"><span>Espaço entre etiquetas</span><span class="com-unidade"><input id="etGap" inputmode="decimal" value="${i.gap}"><em>mm</em></span></label><label class="campo"><span>Avanço no fim</span><span class="com-unidade"><input id="etAvanco" inputmode="decimal" value="${i.avanco}"><em>mm</em></span></label></div>
+    <p class="dica">Avanço: quanto o papel anda depois de imprimir, para destacar. Bobina: 15 mm. Etiqueta com espaço entre elas: 0.</p>
     <label class="marcar"><input type="checkbox" id="etGirar" ${i.girar ? 'checked' : ''}><span>Girar 180° (se sair de cabeça para baixo)</span></label>
     <div class="bloco"><h2>O que sai na etiqueta</h2>${CAMPOS.map(([k, n]) => `<label class="marcar"><input type="checkbox" data-campo="${k}" ${c[k] ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div>
     <div class="previa"><canvas id="etPrevia" aria-label="Exemplo de etiqueta"></canvas></div>` });
@@ -956,7 +957,7 @@ function telaEtiqueta() {
     if (t.dataset.campo) c[t.dataset.campo] = t.checked;
     else if (t.id === 'etTam') { i.tamanho = t.value; if (TAMANHOS[t.value]?.continuo) i.papel = t.value === 'c58' ? 58 : 80; }
     else if (t.id === 'etGap') i.gap = num(t.value) ?? i.gap;
-    else if (t.id === 'etAvanco') i.avanco = num(t.value) ?? i.avanco;
+    else if (t.id === 'etAvanco') { i.avanco = Math.max(0, Math.min(40, num(t.value) ?? i.avanco)); t.value = i.avanco; }
     else if (t.id === 'etGirar') i.girar = t.checked;
     db.salvar('cfg');
     exemplo();

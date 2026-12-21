@@ -119,20 +119,24 @@ function hex(bits) {
 export function montarBytes(img, op) {
   const { bits, bpr, W, H } = img;
   const copias = Math.max(1, Math.min(99, op.copias | 0));
+  const avanco = Number(op.avancoMm) || 0;
+  const pontos = Math.round(avanco * op.dpm);
   if (op.ling === 'tspl') {
     // TSPL: no BITMAP o bit 0 imprime preto; por isso inverte (dá para desligar nos ajustes)
     const dados = op.inverter ? bits.map((b) => ~b & 0xff) : bits;
+    const offset = avanco > 0 && op.gap > 0 ? `OFFSET ${Number(avanco.toFixed(3))} mm\r\n` : '';
+    const feed = avanco > 0 && op.gap === 0 ? `FEED ${pontos}\r\n` : '';
     return juntar([
-      ascii(`SIZE ${op.wmm} mm,${op.hmm} mm\r\nGAP ${op.gap} mm,0 mm\r\nDIRECTION 1,0\r\nREFERENCE 0,0\r\nDENSITY ${op.densidade}\r\nCLS\r\nBITMAP 0,0,${bpr},${H},0,`),
+      ascii(`SIZE ${op.wmm} mm,${op.hmm} mm\r\nGAP ${op.gap} mm,0 mm\r\nDIRECTION 1,0\r\nREFERENCE 0,0\r\nDENSITY ${op.densidade}\r\n${offset}CLS\r\nBITMAP 0,0,${bpr},${H},0,`),
       dados,
-      ascii(`\r\nPRINT ${copias},1\r\n`),
+      ascii(`\r\nPRINT ${copias},1\r\n${feed}`),
     ]);
   }
   if (op.ling === 'zpl') {
-    return ascii(`^XA^PW${W}^LL${H}^LH0,0^FO0,0^GFA,${bits.length},${bits.length},${bpr},${hex(bits)}^FS^PQ${copias}^XZ\r\n`);
+    return ascii(`^XA^PW${W}^LL${H + pontos}^LH0,0^FO0,0^GFA,${bits.length},${bits.length},${bpr},${hex(bits)}^FS^PQ${copias}^XZ\r\n`);
   }
   if (op.ling === 'cpcl') {
-    return ascii(`! 0 200 200 ${H} ${copias}\r\nPAGE-WIDTH ${W}\r\nEG ${bpr} ${H} 0 0 ${hex(bits)}\r\nFORM\r\nPRINT\r\n`);
+    return ascii(`! 0 200 200 ${H + pontos} ${copias}\r\nPAGE-WIDTH ${W}\r\nEG ${bpr} ${H} 0 0 ${hex(bits)}\r\nFORM\r\nPRINT\r\n`);
   }
   // ESC/POS: imagem em faixas de até 255 linhas (GS v 0), depois avança o papel
   const partes = [];
@@ -158,11 +162,11 @@ export function viaRawBT(bytes) {
 }
 
 // Impressora instalada no computador ou no Android (diálogo de impressão do sistema).
-export async function viaSistema(urls, wmm, hmm) {
+export async function viaSistema(urls, wmm, hmm, avancoMm = 0) {
   const area = document.getElementById('areaImpressao');
   area.replaceChildren();
   const st = document.createElement('style');
-  st.textContent = `@page { size: ${wmm}mm ${hmm}mm; margin: 0 }`;
+  st.textContent = `@page { size: ${wmm}mm ${Number((hmm + avancoMm).toFixed(3))}mm; margin: 0 }`;
   area.appendChild(st);
   await Promise.all(urls.map((u) => new Promise((ok) => {
     const im = new Image();
