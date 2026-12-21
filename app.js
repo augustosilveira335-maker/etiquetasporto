@@ -1,6 +1,7 @@
 import { db, novoId, novoCodigo, normal, soData, deISOData, paraISOData, paraLocalDT, deLocalDT, diasEntre, diaSemana, dataCurta, dataHoraCurta, horaCurta, fmtRegra, CONSERVACOES, TIPOS, modosDe, calcular, venceDe, textoVence, situacao, relativo, ativas, maisAntigas, gerarLote, linkEtiqueta, lerLinkEtiqueta, TIPOS_EQUIP, foraDaFaixa, faixaTxt, produtosDaBiblioteca, CATEGORIAS, quandoFalharGravar, TIPOS_ETIQUETAR, ALERGENICOS } from './dados.js';
 import { FUSOS, fusoAtual, partes, somarDias, fimDoDia, inicioDoMes, horaDoDia, anoDe, diaSemanaLongo, dataPorExtenso } from './dados.js';
 import { hashPin, conferirPin, migrarPins, temPin } from './dados.js';
+import { codigoCopia, copiasEmUso, baixasDe } from './dados.js';
 import { TAMANHOS, desenhar, desenharTeste, paraBits, pintarBits, fazerQR, colocarNaCabeca } from './etiqueta.js';
 import { impressora, serial, montarBytes, viaRawBT, viaSistema, juntar } from './impressora.js';
 import { ligarLeitor } from './leitor.js';
@@ -200,7 +201,7 @@ function aplicarModelo(modelo) {
   Object.assign(i, MODELOS[modelo] || {});
   atualizarAjustesImpressao();
 }
-function dadosDesenho(e) {
+function dadosDesenho(e, n) {
   const c = cfg().campos;
   const t = TIPOS[e.tipo] || TIPOS.aberto;
   const linhas = [[t.quando, dataHoraCurta(new Date(e.manip))]];
@@ -215,7 +216,7 @@ function dadosDesenho(e) {
   if (c.alergenicos && e.alergenicos?.length) linhas.push(['CONTÉM', e.alergenicos.join(', ').toUpperCase()]);
   if (c.resp && e.resp) linhas.push(['RESP.', e.resp]);
   const selo = e.tipo === 'amostra' ? 'AMOSTRA' : e.tipo === 'descongelando' ? 'DESCONGELANDO' : CONSERVACOES[e.conservacao]?.etiqueta || '';
-  return { logo: c.logo ? logoImg : null, estab: c.estab ? cfg().estab.nome : '', selo, produto: e.nome, linhas, obs: c.obs ? e.obs : '', venceRot: t.vence, venceTxt: textoVence(e), qr: c.qr ? fazerQR(linkEtiqueta(e)) : null };
+  return { logo: c.logo ? logoImg : null, estab: c.estab ? cfg().estab.nome : '', selo, produto: e.nome, linhas, obs: c.obs ? e.obs : '', venceRot: t.vence, venceTxt: textoVence(e), qr: c.qr ? fazerQR(linkEtiqueta(e, n)) : null };
 }
 let logoImg = null;
 function carregarLogo(depois) {
@@ -226,8 +227,8 @@ function carregarLogo(depois) {
   im.onload = () => { logoImg = im; depois?.(); };
   im.src = src;
 }
-function desenharPrevia(canvas, e) {
-  desenhar(canvas, dadosDesenho(e), opcoesDesenho());
+function desenharPrevia(canvas, e, n) {
+  desenhar(canvas, dadosDesenho(e, n), opcoesDesenho());
   const img = paraBits(canvas);
   pintarBits(canvas, img);
   return img;
@@ -363,14 +364,37 @@ async function enviarImpressao({ bytes, imagens, botao, modo = cfg().imp.via, ou
   }
   return enviarBluetooth(bytes, botao, outras, modo);
 }
-async function imprimirRegistro(e, qtd, modo = cfg().imp.via, botao, outras) {
+function copiasParaImprimir(e, n) {
+  if (n) return [n];
+  return Array.from({ length: e.qtd || 1 }, (_, i) => i + 1).filter((i) => !e.baixa && !e.baixas?.[i]);
+}
+function prepararImpressao(e, copias, modo) {
   const o = opcoesDesenho();
   const cv = document.createElement('canvas');
-  const img = desenharPrevia(cv, e);
-  if (modo === 'imagem') { baixar(cv.toDataURL('image/png'), `etiqueta-${normal(e.nome).replace(/[^a-z0-9]+/g, '-')}.png`); return true; }
-  const op = opImpressao(o, qtd);
-  const bytes = montarBytes(img, op);
-  return enviarImpressao({ bytes, imagens: () => imagensImpressao(cv, op), botao, modo, outras: outras || ((m) => imprimirRegistro(e, qtd, m, botao)) });
+  const porCopia = cfg().campos.qr && e.qtd > 1;
+  let imagens;
+  const bytes = juntar((porCopia ? copias : [null]).map((n) => {
+    const img = desenharPrevia(cv, e, n), op = opImpressao(o, porCopia ? 1 : copias.length);
+    if (modo === 'sistema' || modo === 'imagem') {
+      const pagina = imagensImpressao(cv, op);
+      imagens ||= { ...pagina, urls: [] };
+      imagens.urls.push(...pagina.urls);
+    }
+    return montarBytes(img, op);
+  }));
+  return { bytes, imagens };
+}
+async function imprimirRegistro(e, qtd, modo = cfg().imp.via, botao, outras) {
+  const copias = Array.isArray(qtd) ? qtd : Array.from({ length: qtd }, (_, i) => i + 1);
+  if (!copias.length) { aviso('Nenhuma cópia em uso.'); return false; }
+  if (modo === 'imagem' && (!cfg().campos.qr || e.qtd <= 1)) {
+    const cv = document.createElement('canvas');
+    desenharPrevia(cv, e);
+    baixar(cv.toDataURL('image/png'), `etiqueta-${normal(e.nome).replace(/[^a-z0-9]+/g, '-')}.png`);
+    return true;
+  }
+  const trabalho = prepararImpressao(e, copias, modo);
+  return enviarImpressao({ ...trabalho, botao, modo, outras: outras || ((m) => imprimirRegistro(e, copias, m, botao)) });
 }
 async function imprimirTeste(ling, botao, modo = cfg().imp.via) {
   const o = opcoesDesenho();
@@ -445,14 +469,16 @@ function pendencias() {
 function perdasNoPeriodo(ini, fim) {
   let n = 0, kg = 0, valor = 0;
   for (const e of db.etiquetas) {
-    if (!e.baixa || e.baixa.motivo === 'usado') continue;
-    const d = new Date(e.baixa.em);
-    if (d < ini || d > fim) continue;
-    n++;
-    const k = Number(e.baixa.pesoKg) || 0;
-    kg += k;
-    const p = db.produtos.find((x) => x.id === e.produtoId);
-    if (p?.custoKg && k) valor += k * p.custoKg;
+    for (const baixa of baixasDe(e)) {
+      if (baixa.motivo === 'usado') continue;
+      const d = new Date(baixa.em);
+      if (d < ini || d > fim) continue;
+      n++;
+      const k = Number(baixa.pesoKg) || 0;
+      kg += k;
+      const p = db.produtos.find((x) => x.id === e.produtoId);
+      if (p?.custoKg && k) valor += k * p.custoKg;
+    }
   }
   return { n, kg, valor };
 }
@@ -481,7 +507,8 @@ function renderAba() {
 function itemEtiqueta(e) {
   const st = e.baixa ? 'baixa' : situacao(e);
   const t = TIPOS[e.tipo] || TIPOS.aberto;
-  const meta = [t.nome, CONSERVACOES[e.conservacao]?.nome, e.lote && `Lote ${e.lote}`, e.peso, e.resp].filter(Boolean).map(esc).join(' · ');
+  const emUso = copiasEmUso(e);
+  const meta = [t.nome, CONSERVACOES[e.conservacao]?.nome, e.lote && `Lote ${e.lote}`, e.peso, e.resp, e.qtd > 1 && emUso > 0 && emUso < e.qtd && `${emUso} de ${e.qtd} em uso`].filter(Boolean).map(esc).join(' · ');
   const cor = { vencido: 'vermelho', hoje: 'ambar', amanha: 'amarelo', depois: '' }[st] || '';
   const rotulo = { vencido: 'Vencido', hoje: 'Vence hoje', amanha: 'Amanhã' }[st];
   const selo = e.baixa
@@ -775,7 +802,7 @@ function renderListaVal() {
   const el = $('#listaVal');
   if (!el) return;
   const termo = normal($('#buscaVal').value.trim());
-  const lista = db.etiquetas.filter((e) => (modoVal === 'uso' ? !e.baixa : !!e.baixa) && (!termo || normal(e.nome).includes(termo) || normal(e.lote).includes(termo)));
+  const lista = db.etiquetas.filter((e) => (modoVal === 'uso' ? copiasEmUso(e) > 0 : !!e.baixa) && (!termo || normal(e.nome).includes(termo) || normal(e.lote).includes(termo)));
   if (!lista.length) {
     el.innerHTML = modoVal === 'uso' ? '<div class="vazio"><p class="vazio-titulo">Nada etiquetado em uso</p><p>Cada etiqueta impressa aparece aqui, pela data de vencimento, até você dar baixa.</p></div>' : '<div class="vazio"><p class="vazio-titulo">Nada baixado ainda</p><p>O que for usado ou descartado fica aqui.</p></div>';
     return;
@@ -795,34 +822,70 @@ function renderListaVal() {
     return `<h2 class="grupo-titulo ${k}">${nomes[k]} · ${v.length}</h2><div class="lista">${v.map(itemEtiqueta).join('')}</div>`;
   }).join('');
 }
-function darBaixa(e, motivo, pesoKg = null, obs = '') {
-  e.baixa = { em: new Date().toISOString(), motivo, pesoKg, obs, por: usuario()?.nome || '' };
+function desfazerBaixa(e, n) {
+  if (n) {
+    if (e.baixa && !e.baixa.porCopias) {
+      // Ao reabrir uma cópia, divide a baixa conjunta entre as cópias que ela cobria.
+      const baixa = e.baixa, qtd = baixasDe(e).pop()?.qtd || 1;
+      e.baixas ||= {};
+      for (let i = 1; i <= (e.qtd || 1); i++) {
+        if (!e.baixas[i]) e.baixas[i] = { ...baixa, pesoKg: baixa.pesoKg == null ? null : baixa.pesoKg / qtd };
+      }
+    }
+    delete e.baixas?.[n];
+  } else delete e.baixas;
+  delete e.baixa;
   db.salvar('etiquetas');
   renderAba();
-  aviso(`${e.nome}: ${motivo === 'usado' ? 'marcado como usado' : 'descarte registrado'}`, { rotulo: 'Desfazer', fn: () => { e.baixa = null; db.salvar('etiquetas'); renderAba(); } });
 }
-function abrirDescarte(e) {
-  const el = abrirFolha({ titulo: `Descartar ${e.nome}`, menu: true, corpo: `
+function darBaixa(e, motivo, pesoKg = null, obs = '', n) {
+  if (e.baixa || (n ? e.baixas?.[n] : !copiasEmUso(e))) return;
+  const baixa = { em: new Date().toISOString(), motivo, pesoKg, obs, por: usuario()?.nome || '' };
+  if (n) {
+    e.baixas ||= {};
+    e.baixas[n] = baixa;
+    if (!copiasEmUso(e)) e.baixa = { ...baixa, motivo: baixasDe(e).every((b) => b.motivo === 'usado') ? 'usado' : motivo, pesoKg: null, obs: '', porCopias: true };
+  } else e.baixa = baixa;
+  db.salvar('etiquetas');
+  renderAba();
+  // Desfazer volta só o que acabou de ser feito (as baixas de cópias anteriores continuam)
+  const desfazer = () => { if (n) desfazerBaixa(e, n); else { delete e.baixa; db.salvar('etiquetas'); renderAba(); } };
+  aviso(`${e.nome}${n ? ` · cópia ${n}` : ''}: ${motivo === 'usado' ? 'marcado como usado' : 'descarte registrado'}`, { rotulo: 'Desfazer', fn: desfazer });
+}
+function abrirDescarte(e, n) {
+  const el = abrirFolha({ titulo: `Descartar ${e.nome}${n ? ` · cópia ${n} de ${e.qtd}` : ''}`, menu: true, corpo: `
     <div class="opcoes" id="motivos">${['vencido', 'estragado', 'sobra', 'outro'].map((m, i) => `<button type="button" class="opcao" data-motivo="${m}" aria-pressed="${i === 0}"><strong>${MOTIVOS[m]}</strong></button>`).join('')}</div>
     <label class="campo"><span>Quanto foi jogado fora <em>em kg, opcional</em></span><span class="com-unidade"><input id="pesoDesc" inputmode="decimal" placeholder="Ex.: 0,5"><em>kg</em></span></label>
     <label class="campo"><span>Observação <em>opcional</em></span><input id="obsDesc" maxlength="60"></label>
     <button type="button" class="btn btn-pri" id="confDesc">Registrar descarte</button><button type="button" class="btn btn-sec" data-fecha>Cancelar</button>` });
   let motivo = 'vencido';
   el.addEventListener('click', (ev) => { const b = ev.target.closest('[data-motivo]'); if (!b) return; motivo = b.dataset.motivo; $$('[data-motivo]', el).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); });
-  $('#confDesc', el).addEventListener('click', () => { const kg = num($('#pesoDesc', el).value); fecharFolha(); darBaixa(e, motivo, kg && kg > 0 ? kg : null, $('#obsDesc', el).value.trim()); });
+  $('#confDesc', el).addEventListener('click', () => { const kg = num($('#pesoDesc', el).value); fecharFolha(); darBaixa(e, motivo, kg && kg > 0 ? kg : null, $('#obsDesc', el).value.trim(), n); });
 }
-function abrirDetalhe(e) {
+function abrirBaixaTodas(e) {
+  abrirFolha({ titulo: `Dar baixa em todas (${copiasEmUso(e)} em uso)`, menu: true, corpo: `
+    <button type="button" class="menu-item" data-usado="${e.id}"><strong>Usado</strong></button>
+    <button type="button" class="menu-item" data-descartar="${e.id}"><strong>Descartar</strong></button>
+    <button type="button" class="btn btn-sec" data-fecha>Cancelar</button>` });
+}
+function abrirDetalhe(e, n) {
   const t = TIPOS[e.tipo] || TIPOS.aberto;
+  const baixa = n ? e.baixas?.[n] || e.baixa : e.baixa;
+  const copia = n ? ` data-copia="${n}"` : '';
+  const emUso = copiasEmUso(e);
   const linhas = [['Tipo', t.longo], ['Guardar', `${CONSERVACOES[e.conservacao]?.nome || ''} (${CONSERVACOES[e.conservacao]?.temp || ''})`], [t.quando.toLowerCase().replace(/^./, (x) => x.toUpperCase()), dataHoraCurta(new Date(e.manip))], ['Vence', `${textoVence(e)} · ${relativo(e)}`],
-    ['Validade da embalagem', e.original ? dataCurta(deISOData(e.original)) : ''], ['Fornecedor', e.fornecedor], ['Contém', (e.alergenicos || []).join(', ')], ['Lote', e.lote], ['Peso', e.peso], ['Marca', e.marca], ['SIF', e.sif], ['Local', e.local], ['Responsável', e.resp], ['Etiquetas', String(e.qtd)], ['Impressa em', e.impressoEm ? dataHoraCurta(new Date(e.impressoEm)) : ''], ['Código', e.codigo],
-    ['Baixa', e.baixa ? `${MOTIVOS[e.baixa.motivo]} em ${dataHoraCurta(new Date(e.baixa.em))}${e.baixa.pesoKg ? ` · ${fmtKg(e.baixa.pesoKg)}` : ''}${e.baixa.por ? ` · ${e.baixa.por}` : ''}` : '']].filter(([, v]) => v);
-  const antes = e.baixa ? [] : maisAntigas(e.produtoId, e.vence, e.id);
-  const el = abrirFolha({ titulo: e.nome, sobre: e.baixa ? 'Etiqueta baixada' : `Etiqueta em uso · ${relativo(e)}`, corpo: `
+    ['Validade da embalagem', e.original ? dataCurta(deISOData(e.original)) : ''], ['Fornecedor', e.fornecedor], ['Contém', (e.alergenicos || []).join(', ')], ['Lote', e.lote], ['Peso', e.peso], ['Marca', e.marca], ['SIF', e.sif], ['Local', e.local], ['Responsável', e.resp], ['Etiquetas', e.qtd > 1 ? '' : String(e.qtd || 1)], ['Cópias', !n && e.qtd > 1 ? `${e.qtd} · ${emUso} em uso` : ''], ['Impressa em', e.impressoEm ? dataHoraCurta(new Date(e.impressoEm)) : ''], ['Código', codigoCopia(e, n)],
+    ['Baixa', baixa ? `${MOTIVOS[baixa.motivo]} em ${dataHoraCurta(new Date(baixa.em))}${baixa.pesoKg ? ` · ${fmtKg(baixa.pesoKg)}` : ''}${baixa.por ? ` · ${baixa.por}` : ''}` : ''], ['Obs. da baixa', baixa?.obs]].filter(([, v]) => v);
+  const antes = baixa ? [] : maisAntigas(e.produtoId, e.vence, e.id);
+  const sobre = `${n ? `Cópia ${n} de ${e.qtd} · ` : ''}${baixa ? 'Etiqueta baixada' : `Etiqueta em uso · ${relativo(e)}`}`;
+  const reimprimir = `<button type="button" class="btn-icone btn-mais" data-reimprimir="${e.id}"${copia} aria-label="Reimprimir"><svg><use href="#i-impressora"/></svg></button>`;
+  const el = abrirFolha({ titulo: e.nome, sobre, corpo: `
     ${antes.length ? `<div class="aviso-pvps"><svg><use href="#i-alerta"/></svg><div>Tem <b>${esc(e.nome)}</b> que vence antes (${esc(textoVence(antes[0]))}${antes[0].lote ? `, lote ${esc(antes[0].lote)}` : ''}). Use aquele primeiro.</div></div>` : ''}
     <div class="detalhe"><dl>${linhas.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>
+    ${n && emUso ? `<p class="dica"><button type="button" class="link" data-baixar-todas="${e.id}">Dar baixa em todas (${emUso} em uso)</button></p>` : ''}
     <div class="previa"><canvas id="previaDet" aria-label="Etiqueta"></canvas></div>`,
-  rodape: e.baixa ? `<button type="button" class="btn btn-sec btn-grande" data-desfazer="${e.id}">Voltar para em uso</button>` : `<button type="button" class="btn btn-ok btn-grande" data-usado="${e.id}">Usado</button><button type="button" class="btn btn-perigo btn-grande" data-descartar="${e.id}">Descartar</button><button type="button" class="btn-icone btn-mais" data-reimprimir="${e.id}" aria-label="Reimprimir"><svg><use href="#i-impressora"/></svg></button>` });
-  desenharPrevia($('#previaDet', el), e);
+  rodape: baixa ? `<button type="button" class="btn btn-sec btn-grande" data-desfazer="${e.id}"${copia}>Voltar para em uso</button>${n ? reimprimir : ''}` : `<button type="button" class="btn btn-ok btn-grande" data-usado="${e.id}"${copia}>Usado</button><button type="button" class="btn btn-perigo btn-grande" data-descartar="${e.id}"${copia}>Descartar</button>${reimprimir}` });
+  desenharPrevia($('#previaDet', el), e, n);
 }
 function abrirLeitorQR() {
   let desligar = null;
@@ -839,6 +902,11 @@ function tratarCodigo(txt, doLeitor) {
   const e = db.etiquetas.find((x) => x.codigo === info.codigo);
   if (doLeitor) fecharFolha();
   if (e) { abrirDetalhe(e); return; }
+  if (info.codigo.length > 8) {
+    const base = info.codigo.slice(0, 8), n = parseInt(info.codigo.slice(8), 36);
+    const registro = db.etiquetas.find((x) => x.codigo === base);
+    if (registro && n >= 1 && n <= (registro.qtd || 1)) { abrirDetalhe(registro, n); return; }
+  }
   abrirFolha({ titulo: info.nome ? info.nome.replace(/^./, (x) => x.toUpperCase()) : 'Etiqueta', sobre: 'Impressa em outro aparelho', corpo: `<div class="detalhe"><dl><dt>Código</dt><dd>${esc(info.codigo)}</dd>${info.vence ? `<dt>Vence</dt><dd>${esc(`${diaSemana(info.vence)} ${dataCurta(info.vence)}`)}${soData(info.vence) < soData(new Date()) ? ' · <b style="color:var(--erro)">vencida</b>' : ''}</dd>` : ''}</dl></div><p class="dica">Os detalhes completos ficam no aparelho que imprimiu a etiqueta.</p>` });
 }
 
@@ -1418,7 +1486,7 @@ function telaRelatorios() {
     const { ini, fim } = periodo();
     const dentro = (iso) => { const d = new Date(iso); return d >= ini && d <= fim; };
     const etq = db.etiquetas.filter((e) => e.impressoEm && dentro(e.impressoEm));
-    const perdas = db.etiquetas.filter((e) => e.baixa && e.baixa.motivo !== 'usado' && dentro(e.baixa.em));
+    const perdas = db.etiquetas.flatMap((e) => baixasDe(e).filter((b) => b.motivo !== 'usado' && dentro(b.em)).map((baixa) => ({ ...e, baixa })));
     const temps = db.temperaturas.filter((t) => dentro(t.em));
     const checks = db.execucoes.filter((x) => dentro(x.em));
     return { ini, fim, etq, perdas, temps, checks, p: perdasNoPeriodo(ini, fim) };
@@ -1433,7 +1501,7 @@ function telaRelatorios() {
     const fora = d.temps.filter((t) => t.fora);
     $('#relCorpo', el).innerHTML = `<div class="kpis"><div class="kpi azul"><strong>${d.etq.reduce((n, e) => n + (e.qtd || 1), 0)}</strong><span>etiquetas</span></div><div class="kpi ${d.perdas.length ? 'vermelho' : ''}"><strong>${d.perdas.length}</strong><span>descartes${d.p.valor ? ` · ${moeda(d.p.valor)}` : ''}</span></div><div class="kpi ${fora.length ? 'laranja' : ''}"><strong>${d.temps.length}</strong><span>temperaturas · ${fora.length} fora</span></div><div class="kpi"><strong>${d.checks.length}</strong><span>checklists</span></div></div>
       <h2 class="subtitulo">Mais etiquetados</h2>${tabela(['Produto', 'Etiquetas'], [...porProd].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([n, q]) => [n, q]))}
-      <h2 class="subtitulo">Perdas</h2>${tabela(['Data', 'Produto', 'Motivo', 'Peso', 'Por'], d.perdas.map((e) => [dataHoraCurta(new Date(e.baixa.em)), e.nome, MOTIVOS[e.baixa.motivo], e.baixa.pesoKg ? fmtKg(e.baixa.pesoKg) : '', e.baixa.por || '']))}
+      <h2 class="subtitulo">Perdas</h2>${tabela(['Data', 'Produto', 'Cópias', 'Motivo', 'Peso', 'Por'], d.perdas.map((e) => [dataHoraCurta(new Date(e.baixa.em)), e.nome, e.baixa.qtd, MOTIVOS[e.baixa.motivo], e.baixa.pesoKg ? fmtKg(e.baixa.pesoKg) : '', e.baixa.por || '']))}
       <h2 class="subtitulo">Temperaturas fora da faixa</h2>${tabela(['Data', 'Equipamento', 'Medida', 'Ação'], fora.map((t) => [dataHoraCurta(new Date(t.em)), nomeEquip(t.equipId), fmtTemp(t.valor), t.acao || '']))}`;
   };
   montar();
@@ -1445,7 +1513,7 @@ function telaRelatorios() {
     const d = dados();
     const dia = paraISOData(new Date());
     if (c.dataset.csv === 'etiquetas') baixarCSV(`etiquetas-${dia}.csv`, [['impressa', 'produto', 'tipo', 'conservação', 'aberto/preparado', 'vence', 'lote', 'peso', 'responsável', 'quantidade', 'código', 'baixa'], ...d.etq.map((e) => [dataHoraCurta(new Date(e.impressoEm)), e.nome, TIPOS[e.tipo]?.nome, CONSERVACOES[e.conservacao]?.nome, dataHoraCurta(new Date(e.manip)), textoVence(e), e.lote, e.peso, e.resp, e.qtd, e.codigo, e.baixa ? MOTIVOS[e.baixa.motivo] : ''])]);
-    if (c.dataset.csv === 'perdas') baixarCSV(`perdas-${dia}.csv`, [['data', 'produto', 'motivo', 'peso_kg', 'valor_rs', 'por', 'obs'], ...d.perdas.map((e) => { const p = db.produtos.find((x) => x.id === e.produtoId); return [dataHoraCurta(new Date(e.baixa.em)), e.nome, MOTIVOS[e.baixa.motivo], e.baixa.pesoKg ?? '', p?.custoKg && e.baixa.pesoKg ? (p.custoKg * e.baixa.pesoKg).toFixed(2).replace('.', ',') : '', e.baixa.por, e.baixa.obs]; })]);
+    if (c.dataset.csv === 'perdas') baixarCSV(`perdas-${dia}.csv`, [['data', 'produto', 'cópias', 'motivo', 'peso_kg', 'valor_rs', 'por', 'obs'], ...d.perdas.map((e) => { const p = db.produtos.find((x) => x.id === e.produtoId); return [dataHoraCurta(new Date(e.baixa.em)), e.nome, e.baixa.qtd, MOTIVOS[e.baixa.motivo], e.baixa.pesoKg ?? '', p?.custoKg && e.baixa.pesoKg ? (p.custoKg * e.baixa.pesoKg).toFixed(2).replace('.', ',') : '', e.baixa.por, e.baixa.obs]; })]);
     if (c.dataset.csv === 'temperaturas') baixarCSV(`temperaturas-${dia}.csv`, [['data', 'equipamento', 'temperatura', 'faixa', 'fora', 'ação', 'por', 'verificado por', 'verificado em'], ...d.temps.map((t) => { const eq = db.equipamentos.find((x) => x.id === t.equipId); return [dataHoraCurta(new Date(t.em)), nomeEquip(t.equipId), String(t.valor).replace('.', ','), eq ? faixaTxt(eq) : '', t.fora ? 'sim' : 'não', t.acao, t.por, t.verificadoPor || '', t.verificadoEm ? dataHoraCurta(new Date(t.verificadoEm)) : '']; })]);
     if (c.dataset.csv === 'recebimentos') baixarCSV(`recebimentos-${dia}.csv`, [['data', 'produto', 'fornecedor', 'nf', 'temperatura', 'acima_do_limite', 'quantidade', 'lote', 'validade', 'embalagem_ok', 'sif_ok', 'por', 'verificado por', 'verificado em'], ...db.recebimentos.filter((r) => { const x = new Date(r.em); return x >= d.ini && x <= d.fim; }).map((r) => [dataHoraCurta(new Date(r.em)), r.nome, r.fornecedor, r.nf, r.temp ?? '', r.fora ? 'sim' : 'não', r.qtd, r.lote, r.validade, r.embalagemOk ? 'sim' : 'não', r.sifOk ? 'sim' : 'não', r.por, r.verificadoPor || '', r.verificadoEm ? dataHoraCurta(new Date(r.verificadoEm)) : ''])]);
     if (c.dataset.csv === 'checklists') baixarCSV(`checklists-${dia}.csv`, [['data', 'checklist', 'item', 'feito', 'obs', 'por'], ...d.checks.flatMap((x) => x.itens.map((i) => [dataHoraCurta(new Date(x.em)), x.nome, i.texto, i.ok ? 'sim' : 'não', i.obs, x.por]))]);
@@ -1462,7 +1530,7 @@ function telaRelatorios() {
       <h2>Temperaturas dos equipamentos</h2>${tab(['Data', 'Equipamento', 'Medida', 'Faixa', 'Situação', 'Ação corretiva', 'Por', 'Conferido'], d.temps.map((t) => { const eq = db.equipamentos.find((x) => x.id === t.equipId); return [dataHoraCurta(new Date(t.em)), nomeEquip(t.equipId), fmtTemp(t.valor), eq ? faixaTxt(eq) : '', t.fora ? 'FORA' : 'ok', t.acao, t.por, conferencia(t)]; }))}
       <h2>Checklists</h2>${tab(['Data', 'Checklist', 'Itens feitos', 'Não feitos', 'Por'], d.checks.map((x) => [dataHoraCurta(new Date(x.em)), x.nome, x.itens.filter((i) => i.ok).length, x.itens.filter((i) => !i.ok).map((i) => i.texto + (i.obs ? ` (${i.obs})` : '')).join('; '), x.por]))}
       <h2>Recebimento de mercadorias</h2>${tab(['Data', 'Produto', 'Fornecedor', 'NF', 'Temperatura', 'Lote', 'Validade', 'Conferência', 'Por', 'Conferido'], db.recebimentos.filter((r) => { const x = new Date(r.em); return x >= d.ini && x <= d.fim; }).map((r) => [dataHoraCurta(new Date(r.em)), r.nome, r.fornecedor, r.nf, r.temp !== null && r.temp !== undefined ? fmtTemp(r.temp) + (r.fora ? ' (acima)' : '') : '', r.lote, r.validade ? dataCurta(deISOData(r.validade)) : '', [r.embalagemOk ? 'embalagem ok' : 'embalagem com problema', r.sifOk ? 'SIF ok' : 'sem SIF'].join(', '), r.por, conferencia(r)]))}
-      <h2>Descartes</h2>${tab(['Data', 'Produto', 'Motivo', 'Peso', 'Por'], d.perdas.map((x) => [dataHoraCurta(new Date(x.baixa.em)), x.nome, MOTIVOS[x.baixa.motivo], x.baixa.pesoKg ? fmtKg(x.baixa.pesoKg) : '', x.baixa.por]))}
+      <h2>Descartes</h2>${tab(['Data', 'Produto', 'Cópias', 'Motivo', 'Peso', 'Por'], d.perdas.map((x) => [dataHoraCurta(new Date(x.baixa.em)), x.nome, x.baixa.qtd, MOTIVOS[x.baixa.motivo], x.baixa.pesoKg ? fmtKg(x.baixa.pesoKg) : '', x.baixa.por]))}
       <div class="rel-assinaturas">${['Responsável pelo estabelecimento', 'Visto do responsável técnico'].map((titulo) => `<div class="rel-assinatura"><h2>${esc(titulo)}</h2><div class="rel-assinatura-campos"><span>Nome <i></i></span><span>Assinatura <i></i></span><span>Data ___/___/______</span></div></div>`).join('')}<p>Registros verificados, datados e rubricados (Portaria SES/RS 799/2023).</p></div>
       <div class="rel-rodape">Gerado pela Porto Etiquetas · Porto Balanças (51) 3095-3007</div></div>`;
     setTimeout(() => window.print(), 100);
@@ -1555,17 +1623,14 @@ function abrirProducao() {
       regs.push({ id: novoId(), codigo: novoCodigo(), tipo: tipoDe(p), produtoId: p.id, nome: p.nome, conservacao: m[0], obs: p.obs || '', manip: agora.toISOString(), original: '', vence: vence.toISOString(), unidade, lote: '', peso: '', marca: p.marca || '', sif: p.sif || '', local: '', alergenicos: p.alergenicos || [], resp: usuario()?.nome || cfg().ultimoResp || '', respId: usuario()?.id || '', qtd: q, impressoEm: '', baixa: null });
     }
     if (!regs.length) return;
-    const o = opcoesDesenho();
-    const cv = document.createElement('canvas');
     let imagens;
     const bytes = juntar(regs.map((r) => {
-      const img = desenharPrevia(cv, r), op = opImpressao(o, r.qtd);
-      if (modo === 'sistema' || modo === 'imagem') {
-        const pagina = imagensImpressao(cv, op);
-        imagens ||= { ...pagina, urls: [] };
-        imagens.urls.push(...pagina.urls);
+      const trabalho = prepararImpressao(r, copiasParaImprimir(r), modo);
+      if (trabalho.imagens) {
+        imagens ||= { ...trabalho.imagens, urls: [] };
+        imagens.urls.push(...trabalho.imagens.urls);
       }
-      return montarBytes(img, op);
+      return trabalho.bytes;
     }));
     if (!(await enviarImpressao({ bytes, imagens, botao, modo, outras: imprimir })) || modo === 'imagem') return;
     const em = new Date().toISOString();
@@ -1664,14 +1729,16 @@ document.addEventListener('click', (ev) => {
     return;
   }
   const achar = (id) => db.etiquetas.find((e) => e.id === id);
+  const todas = t.closest('[data-baixar-todas]');
+  if (todas) { const e = achar(todas.dataset.baixarTodas); fecharFolha(); if (e) abrirBaixaTodas(e); return; }
   const u = t.closest('[data-usado]');
-  if (u) { const e = achar(u.dataset.usado); if (t.closest('.folha')) fecharFolha(); if (e) darBaixa(e, 'usado'); return; }
+  if (u) { const e = achar(u.dataset.usado); if (t.closest('.folha')) fecharFolha(); if (e) darBaixa(e, 'usado', null, '', Number(u.dataset.copia) || undefined); return; }
   const d = t.closest('[data-descartar]');
-  if (d) { const e = achar(d.dataset.descartar); if (t.closest('.folha')) fecharFolha(); if (e) abrirDescarte(e); return; }
+  if (d) { const e = achar(d.dataset.descartar); if (t.closest('.folha')) fecharFolha(); if (e) abrirDescarte(e, Number(d.dataset.copia) || undefined); return; }
   const r = t.closest('[data-reimprimir]');
-  if (r) { const e = achar(r.dataset.reimprimir); const modo = cfg().imp.via; if (e) imprimirRegistro(e, 1, modo, r).then((ok) => ok && avisoImpressao(`${e.nome}: etiqueta reimpressa`, modo)); return; }
+  if (r) { const e = achar(r.dataset.reimprimir); const modo = cfg().imp.via; if (e) imprimirRegistro(e, copiasParaImprimir(e, Number(r.dataset.copia) || undefined), modo, r).then((ok) => ok && avisoImpressao(`${e.nome}: reimpressão enviada`, modo)); return; }
   const des = t.closest('[data-desfazer]');
-  if (des) { const e = achar(des.dataset.desfazer); if (t.closest('.folha')) fecharFolha(); if (e) { e.baixa = null; db.salvar('etiquetas'); renderAba(); aviso(`${e.nome} voltou para em uso`); } return; }
+  if (des) { const e = achar(des.dataset.desfazer); const n = Number(des.dataset.copia) || undefined; if (t.closest('.folha')) fecharFolha(); if (e) { desfazerBaixa(e, n); aviso(`${e.nome}${n ? ` · cópia ${n}` : ''} voltou para em uso`); } return; }
   const det = t.closest('[data-detalhe]');
   if (det) { const e = achar(det.dataset.detalhe); if (e) abrirDetalhe(e); return; }
   const rp = t.closest('[data-rapido]');

@@ -256,7 +256,18 @@ export function relativo(e, agora = new Date()) {
   if (n === 1) return 'vence amanhã';
   return `vence em ${n} dias`;
 }
-export const ativas = () => db.etiquetas.filter((e) => !e.baixa);
+export function baixasDe(e) {
+  const baixas = [];
+  const qtd = e.qtd || 1;
+  for (let n = 1; n <= qtd; n++) {
+    if (e.baixas?.[n]) baixas.push({ ...e.baixas[n], qtd: 1 });
+  }
+  const restantes = qtd - baixas.length;
+  if (e.baixa && !e.baixa.porCopias && restantes > 0) baixas.push({ ...e.baixa, qtd: restantes });
+  return baixas;
+}
+export const copiasEmUso = (e) => e.baixa ? 0 : (e.qtd || 1) - baixasDe(e).length;
+export const ativas = () => db.etiquetas.filter((e) => copiasEmUso(e) > 0);
 // outras etiquetas em uso do mesmo produto que vencem antes (usar primeiro: PVPS)
 export function maisAntigas(produtoId, venceIso, exceto) {
   return ativas().filter((e) => e.produtoId === produtoId && e.id !== exceto && e.vence < venceIso).sort((a, b) => a.vence.localeCompare(b.vence));
@@ -269,7 +280,8 @@ export function gerarLote() {
   gravar(K.lote, { dia, n });
   return `${dia.slice(2).replace(/-/g, '')}-${dois(n)}`;
 }
-export const linkEtiqueta = (e) => `${ORIGEM}/#e=${e.codigo}.${paraISOData(venceDe(e)).slice(2).replace(/-/g, '')}.${normal(e.nome).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 18)}`;
+export const codigoCopia = (e, n) => e.qtd > 1 && n != null ? e.codigo + n.toString(36) : e.codigo;
+export const linkEtiqueta = (e, n) => `${ORIGEM}/#e=${codigoCopia(e, n)}.${paraISOData(venceDe(e)).slice(2).replace(/-/g, '')}.${normal(e.nome).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 18)}`;
 export function lerLinkEtiqueta(txt) {
   const m = String(txt || '').match(/#e=([a-z0-9]{6,12})(?:\.(\d{6}))?(?:\.([a-z0-9-]*))?/i);
   if (!m) return null;
