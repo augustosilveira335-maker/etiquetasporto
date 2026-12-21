@@ -26,7 +26,7 @@ export const CFG0 = {
   configurado: false,
   estab: { nome: '', cnpj: '', endereco: '', telefone: '', logo: '' },
   imp: { via: 'bluetooth', modelo: 'mtp3-cupom', ling: 'escpos', papel: 80, tamanho: 'c80', gap: 2, avanco: 15, alinhar: 'esquerda', girar: false, offX: 0, offY: 0, dpi: 203, densidade: 10, pacote: 128, pausa: 8, inverter: true, gsff: false, id: '' },
-  campos: { estab: true, logo: true, alergenicos: true, temperatura: true, original: true, lote: true, resp: true, peso: true, marca: false, sif: false, local: false, obs: true, qr: true },
+  campos: { estab: true, logo: true, alergenicos: true, temperatura: true, original: true, lote: true, resp: true, peso: true, marca: true, sif: false, local: false, obs: true, qr: true },
   equipeTrava: false, // só gerente mexe em produtos e ajustes
   usuario: '',
   telaLigada: false,

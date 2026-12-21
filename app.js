@@ -45,6 +45,7 @@ quandoFalharGravar(() => aviso('Não consegui salvar neste aparelho (memória ch
 const cfg = () => db.cfg;
 const usuario = () => db.equipe.find((m) => m.id === cfg().usuario) || null;
 const podeGerenciar = () => !cfg().equipeTrava || !db.equipe.some((m) => m.papel === 'gerente') || usuario()?.papel === 'gerente';
+const conferido = (r) => !!(r.verificadoPor && r.verificadoEm);
 
 // ================================================================ data e hora
 let relogio = null, ultimaConferencia = -Infinity, conferindo = null;
@@ -649,7 +650,7 @@ function abrirNovaEtiqueta(p) {
       <div class="campo"><label for="etqLote">Lote</label><span class="com-botao"><input id="etqLote" maxlength="20" placeholder="Opcional"><button type="button" class="btn-mini" id="btnGerarLote">Gerar</button></span></div>
       ${c.peso ? '<label class="campo"><span>Peso</span><input id="etqPeso" maxlength="12" placeholder="Ex.: 500 g"></label>' : ''}
     </div>
-    ${c.marca || c.sif ? `<div class="duas">${c.marca ? `<label class="campo"><span>Marca</span><input id="etqMarca" maxlength="20" value="${esc(p.marca || '')}"></label>` : ''}${c.sif ? `<label class="campo"><span>SIF</span><input id="etqSif" maxlength="14" value="${esc(p.sif || '')}"></label>` : ''}</div>` : ''}
+    ${c.marca || c.sif ? `<div class="duas">${c.marca ? `<label class="campo"><span>Marca ou fabricante</span><input id="etqMarca" maxlength="20" value="${esc(p.marca || '')}" aria-describedby="etqMarcaDica"><small class="dica" id="etqMarcaDica" hidden>A vigilância pede a marca no produto aberto.</small></label>` : ''}${c.sif ? `<label class="campo"><span>SIF</span><input id="etqSif" maxlength="14" value="${esc(p.sif || '')}"></label>` : ''}</div>` : ''}
     ${c.local ? '<label class="campo"><span>Onde fica guardado</span><input id="etqLocal" maxlength="20" placeholder="Ex.: Geladeira 2"></label>' : ''}
     </details>
     <div class="campo"><span>Responsável</span>${db.equipe.length ? `<div class="pessoas" id="etqPessoas">${db.equipe.map((m) => `<button type="button" class="pessoa" data-pessoa="${esc(m.nome)}" aria-pressed="${m.nome === rasc.resp}"><span class="avatar">${esc(iniciais(m.nome))}</span>${esc(m.nome)}</button>`).join('')}</div>` : `<input id="etqResp" maxlength="18" placeholder="Quem está etiquetando" value="${esc(rasc.resp)}">`}</div>
@@ -703,6 +704,8 @@ function registroDe(r) {
 function atualizarEtiqueta(el) {
   if (!rasc) return;
   const r = lerRascunho(el);
+  const dicaMarca = $('#etqMarcaDica', el);
+  if (dicaMarca) dicaMarca.hidden = rasc.tipo !== 'aberto' || !!r.marca;
   const box = $('#resultado', el);
   const vencido = !!(r.original && r.original < soData(r.manip));
   box.className = `resultado${vencido ? ' vencido' : r.porOriginal ? ' alerta' : ''}`;
@@ -840,12 +843,13 @@ function renderControles() {
   const c = $('#ctrlConteudo', sec);
   if (abaControle === 'temperaturas') {
     const agora = new Date();
-    c.innerHTML = db.equipamentos.map((eq) => {
+    const pendentes = registrosParaConferir().length;
+    c.innerHTML = (pendentes ? `<div class="item"><div class="item-topo"><strong class="item-nome">${pendentes} ${pendentes === 1 ? 'registro para' : 'registros para'} conferir</strong><button type="button" class="btn btn-pri btn-p" data-acao="conferir-registros">Conferir</button></div></div>` : '') + db.equipamentos.map((eq) => {
       const regs = db.temperaturas.filter((t) => t.equipId === eq.id).sort((a, b) => b.em.localeCompare(a.em));
       const ult = regs[0];
       const n = regs.filter((t) => diasEntre(new Date(t.em), agora) === 0).length;
       return `<div class="equip"><div class="equip-topo"><button type="button" data-editar-equip="${eq.id}"><strong>${esc(eq.nome)}</strong><span class="item-meta">${esc(TIPOS_EQUIP[eq.tipo]?.nome || '')} · ${esc(faixaTxt(eq))} · hoje ${n} de ${eq.vezes || 1}</span></button><span class="equip-ultima ${ult?.fora ? 'fora' : ''}">${ult ? esc(fmtTemp(ult.valor)) : '·'}</span></div>
-        ${ult ? `<span class="item-meta">Último: ${dataHoraCurta(new Date(ult.em))}${ult.por ? ` · ${esc(ult.por)}` : ''}${ult.fora ? ` · <b style="color:var(--erro)">fora da faixa</b>${ult.acao ? ` · ${esc(ult.acao)}` : ''}` : ''}</span>` : ''}
+        ${ult ? `<span class="item-meta">Último: ${dataHoraCurta(new Date(ult.em))}${ult.por ? ` · ${esc(ult.por)}` : ''}${conferido(ult) ? ' · conferido' : ''}${ult.fora ? ` · <b style="color:var(--erro)">fora da faixa</b>${ult.acao ? ` · ${esc(ult.acao)}` : ''}` : ''}</span>` : ''}
         <form class="equip-form" data-registrar="${eq.id}"><span class="com-unidade"><input inputmode="decimal" placeholder="Temperatura agora" value="${eq.max < 0 ? '-' : ''}" aria-label="Temperatura de ${esc(eq.nome)}"><em>°C</em></span><button class="btn btn-pri">Registrar</button></form></div>`;
     }).join('') + '<button type="button" class="btn btn-sec btn-largo" data-acao="novo-equip"><svg class="ic"><use href="#i-adic"/></svg>Adicionar equipamento</button>';
   } else {
@@ -858,9 +862,28 @@ function renderControles() {
     }).join('') + '<button type="button" class="btn btn-sec btn-largo" data-acao="novo-check"><svg class="ic"><use href="#i-adic"/></svg>Criar checklist</button>';
   }
 }
+function registrosParaConferir() {
+  const desde = somarDias(new Date(), -60).toISOString(); // registros de até 60 dias
+  return [...db.temperaturas, ...db.recebimentos].filter((r) => !conferido(r) && r.em >= desde).sort((a, b) => a.em.localeCompare(b.em));
+}
+function abrirConferencia() {
+  const registros = registrosParaConferir();
+  if (!registros.length) { aviso('Tudo conferido.'); return; }
+  const el = abrirFolha({ titulo: 'Conferir registros', corpo: `<div class="lista">${registros.map((r) => {
+    const nome = r.equipId ? db.equipamentos.find((e) => e.id === r.equipId)?.nome || 'Equipamento' : r.nome;
+    const valor = r.equipId ? r.valor : r.temp;
+    return `<div class="item"><span class="item-meta">${dataHoraCurta(new Date(r.em))} · ${r.equipId ? 'Temperatura' : 'Recebimento'}</span><strong class="item-nome">${esc(nome)}</strong><span>${valor === null || valor === undefined ? 'Sem temperatura' : esc(fmtTemp(valor))} · registrado por ${esc(r.por || 'Não informado')}</span>${r.fora ? '<b style="color:var(--erro)">fora da faixa</b>' : ''}${r.acao || r.fora ? `<span class="item-meta">Ação: ${esc(r.acao || 'Não informada')}</span>` : ''}</div>`;
+  }).join('')}</div>`, rodape: '<button type="button" class="btn btn-pri btn-grande" id="conferirOk">Conferi, está certo</button>' });
+  $('#conferirOk', el).addEventListener('click', () => quemConfere((nome) => {
+    const em = new Date().toISOString();
+    for (const r of registros) Object.assign(r, { verificadoPor: nome, verificadoEm: em });
+    db.salvar('temperaturas', 'recebimentos');
+    fecharFolha(); renderAba(); aviso('Registros conferidos.');
+  }));
+}
 function registrarTemperatura(eq, valor) {
   const salvar = (acao = '') => {
-    db.temperaturas.unshift({ id: novoId(), equipId: eq.id, valor, em: new Date().toISOString(), por: usuario()?.nome || cfg().ultimoResp || '', fora: foraDaFaixa(eq, valor), acao });
+    db.temperaturas.unshift({ id: novoId(), equipId: eq.id, valor, em: new Date().toISOString(), por: usuario()?.nome || cfg().ultimoResp || '', fora: foraDaFaixa(eq, valor), acao, verificadoPor: '', verificadoEm: '' });
     if (db.temperaturas.length > 10000) db.temperaturas.length = 10000;
     db.salvar('temperaturas');
     renderAba();
@@ -1036,7 +1059,7 @@ function abrirProduto(p = null, nomeInicial = '') {
     <div class="duas"><label class="campo"><span>Categoria</span><select id="pCat">${CATEGORIAS.map((c) => `<option ${c === (p?.categoria || 'Outros') ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
     <div class="campo"><span>Etiqueta padrão</span><div class="segmento" id="pTipo"><button type="button" data-ptipo="aberto" aria-pressed="${p?.tipo !== 'preparado'}">Aberto</button><button type="button" data-ptipo="preparado" aria-pressed="${p?.tipo === 'preparado'}">Preparado</button></div></div></div>
     <fieldset class="campo"><legend>Quanto tempo dura <em>deixe em branco o que não se aplica</em></legend><div class="regras">${linhaRegra('resfriado', 'Resfriado')}${linhaRegra('congelado', 'Congelado')}${linhaRegra('ambiente', 'Ambiente')}${linhaRegra('descongelando', 'Descongelando')}</div><p class="dica">Siga a embalagem e o manual de boas práticas da cozinha. Os prazos da lista sugerida são um ponto de partida.</p></fieldset>
-    <div class="duas"><label class="campo"><span>Marca <em>opcional</em></span><input id="pMarca" maxlength="20" value="${esc(p?.marca || '')}"></label><label class="campo"><span>SIF <em>opcional</em></span><input id="pSif" maxlength="14" value="${esc(p?.sif || '')}"></label></div>
+    <div class="duas"><label class="campo"><span>Marca ou fabricante <em>opcional</em></span><input id="pMarca" maxlength="20" value="${esc(p?.marca || '')}"></label><label class="campo"><span>SIF <em>opcional</em></span><input id="pSif" maxlength="14" value="${esc(p?.sif || '')}"></label></div>
     <div class="duas"><label class="campo"><span>Custo por kg <em>para calcular perdas</em></span><span class="com-unidade"><input id="pCusto" inputmode="decimal" value="${p?.custoKg ?? ''}" placeholder="0,00"><em>R$</em></span></label><label class="campo"><span>Observação na etiqueta</span><input id="pObs" maxlength="40" value="${esc(p?.obs || '')}" placeholder="Ex.: Contém lactose"></label></div>
     <div class="campo"><span>Alergênicos <em>sai na etiqueta como CONTÉM</em></span><div class="pessoas" id="pAlerg">${ALERGENICOS.map((a) => `<button type="button" class="pessoa" style="padding:7px 14px" data-alerg="${a}" aria-pressed="${(p?.alergenicos || []).includes(a)}">${a}</button>`).join('')}</div></div>
     <p class="erro" id="pErro" hidden></p>`,
@@ -1103,6 +1126,29 @@ function escolherUsuario() {
     fecharFolha();
     const entrar = () => { cfg().usuario = m.id; db.salvar('cfg'); renderAba(); aviso(`Olá, ${primeiroNome(m.nome)}`); };
     if (m.pin) pedirPin(m, entrar); else entrar();
+  });
+}
+function quemConfere(ok) {
+  const atual = usuario();
+  if (atual?.papel === 'gerente') { ok(atual.nome); return; }
+  const gerentes = db.equipe.filter((m) => m.papel === 'gerente');
+  if (gerentes.length) {
+    const el = abrirFolha({ titulo: 'Qual gerente conferiu?', menu: true, corpo: `<div class="pessoas">${gerentes.map((m) => `<button type="button" class="pessoa" data-gerente="${esc(m.id)}"><span class="avatar">${esc(iniciais(m.nome))}</span>${esc(m.nome)}</button>`).join('')}</div><button type="button" class="btn btn-sec" data-fecha>Cancelar</button>` });
+    el.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-gerente]');
+      if (!b) return;
+      const m = gerentes.find((g) => g.id === b.dataset.gerente);
+      fecharFolha();
+      if (m.pin) pedirPin(m, () => ok(m.nome)); else ok(m.nome);
+    });
+    return;
+  }
+  const el = abrirFolha({ titulo: 'Quem conferiu?', corpo: `<label class="campo"><span>Seu nome</span><input id="confNome" maxlength="24" value="${esc(cfg().ultimoResp || '')}"></label>`, rodape: '<button type="button" class="btn btn-pri btn-grande" id="confConfirmar">Confirmar</button>' });
+  $('#confConfirmar', el).addEventListener('click', () => {
+    const nome = $('#confNome', el).value.trim();
+    if (!nome) { aviso('Escreva seu nome.'); return; }
+    cfg().ultimoResp = nome; db.salvar('cfg');
+    fecharFolha(); ok(nome);
   });
 }
 function pedirPin(m, ok) {
@@ -1196,7 +1242,7 @@ function telaImpressora() {
 }
 function telaEtiqueta() {
   const i = cfg().imp, c = cfg().campos;
-  const CAMPOS = [['logo', 'Logo do restaurante (em Estabelecimento)'], ['estab', 'Nome do estabelecimento'], ['alergenicos', 'Alergênicos (CONTÉM)'], ['temperatura', 'Temperatura de conservação'], ['original', 'Validade da embalagem'], ['lote', 'Lote'], ['peso', 'Peso'], ['marca', 'Marca'], ['sif', 'SIF'], ['local', 'Onde fica guardado'], ['resp', 'Responsável'], ['obs', 'Observação do produto'], ['qr', 'QR code para rastrear e dar baixa']];
+  const CAMPOS = [['logo', 'Logo do restaurante (em Estabelecimento)'], ['estab', 'Nome do estabelecimento'], ['alergenicos', 'Alergênicos (CONTÉM)'], ['temperatura', 'Temperatura de conservação'], ['original', 'Validade da embalagem'], ['lote', 'Lote'], ['peso', 'Peso'], ['marca', 'Marca ou fabricante (procedência)'], ['sif', 'SIF'], ['local', 'Onde fica guardado'], ['resp', 'Responsável'], ['obs', 'Observação do produto'], ['qr', 'QR code para rastrear e dar baixa']];
   const el = abrirFolha({ titulo: 'Etiqueta', sobre: 'Tamanho e o que sai impresso', corpo: `
     <label class="campo"><span>Tamanho</span><select id="etTam">${Object.entries(TAMANHOS).map(([k, t]) => `<option value="${k}" ${k === i.tamanho ? 'selected' : ''}>${t.nome}</option>`).join('')}</select></label>
     <fieldset class="campo" id="etPosicao"><legend>Posição na impressora</legend>
@@ -1329,6 +1375,7 @@ function telaRelatorios() {
   };
   const tabela = (cab, linhas) => (linhas.length ? `<div class="tabela-rolagem"><table class="tabela"><thead><tr>${cab.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${linhas.map((l) => `<tr>${l.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="dica">Nada no período.</p>');
   const nomeEquip = (id) => db.equipamentos.find((e) => e.id === id)?.nome || 'Equipamento';
+  const conferencia = (r) => conferido(r) ? `${r.verificadoPor} · ${dataCurta(new Date(r.verificadoEm))}` : '';
   const montar = () => {
     const d = dados();
     const porProd = new Map();
@@ -1349,8 +1396,8 @@ function telaRelatorios() {
     const dia = paraISOData(new Date());
     if (c.dataset.csv === 'etiquetas') baixarCSV(`etiquetas-${dia}.csv`, [['impressa', 'produto', 'tipo', 'conservação', 'aberto/preparado', 'vence', 'lote', 'peso', 'responsável', 'quantidade', 'código', 'baixa'], ...d.etq.map((e) => [dataHoraCurta(new Date(e.impressoEm)), e.nome, TIPOS[e.tipo]?.nome, CONSERVACOES[e.conservacao]?.nome, dataHoraCurta(new Date(e.manip)), textoVence(e), e.lote, e.peso, e.resp, e.qtd, e.codigo, e.baixa ? MOTIVOS[e.baixa.motivo] : ''])]);
     if (c.dataset.csv === 'perdas') baixarCSV(`perdas-${dia}.csv`, [['data', 'produto', 'motivo', 'peso_kg', 'valor_rs', 'por', 'obs'], ...d.perdas.map((e) => { const p = db.produtos.find((x) => x.id === e.produtoId); return [dataHoraCurta(new Date(e.baixa.em)), e.nome, MOTIVOS[e.baixa.motivo], e.baixa.pesoKg ?? '', p?.custoKg && e.baixa.pesoKg ? (p.custoKg * e.baixa.pesoKg).toFixed(2).replace('.', ',') : '', e.baixa.por, e.baixa.obs]; })]);
-    if (c.dataset.csv === 'temperaturas') baixarCSV(`temperaturas-${dia}.csv`, [['data', 'equipamento', 'temperatura', 'faixa', 'fora', 'ação', 'por'], ...d.temps.map((t) => { const eq = db.equipamentos.find((x) => x.id === t.equipId); return [dataHoraCurta(new Date(t.em)), nomeEquip(t.equipId), String(t.valor).replace('.', ','), eq ? faixaTxt(eq) : '', t.fora ? 'sim' : 'não', t.acao, t.por]; })]);
-    if (c.dataset.csv === 'recebimentos') baixarCSV(`recebimentos-${dia}.csv`, [['data', 'produto', 'fornecedor', 'nf', 'temperatura', 'acima_do_limite', 'quantidade', 'lote', 'validade', 'embalagem_ok', 'sif_ok', 'por'], ...db.recebimentos.filter((r) => { const x = new Date(r.em); return x >= d.ini && x <= d.fim; }).map((r) => [dataHoraCurta(new Date(r.em)), r.nome, r.fornecedor, r.nf, r.temp ?? '', r.fora ? 'sim' : 'não', r.qtd, r.lote, r.validade, r.embalagemOk ? 'sim' : 'não', r.sifOk ? 'sim' : 'não', r.por])]);
+    if (c.dataset.csv === 'temperaturas') baixarCSV(`temperaturas-${dia}.csv`, [['data', 'equipamento', 'temperatura', 'faixa', 'fora', 'ação', 'por', 'verificado por', 'verificado em'], ...d.temps.map((t) => { const eq = db.equipamentos.find((x) => x.id === t.equipId); return [dataHoraCurta(new Date(t.em)), nomeEquip(t.equipId), String(t.valor).replace('.', ','), eq ? faixaTxt(eq) : '', t.fora ? 'sim' : 'não', t.acao, t.por, t.verificadoPor || '', t.verificadoEm ? dataHoraCurta(new Date(t.verificadoEm)) : '']; })]);
+    if (c.dataset.csv === 'recebimentos') baixarCSV(`recebimentos-${dia}.csv`, [['data', 'produto', 'fornecedor', 'nf', 'temperatura', 'acima_do_limite', 'quantidade', 'lote', 'validade', 'embalagem_ok', 'sif_ok', 'por', 'verificado por', 'verificado em'], ...db.recebimentos.filter((r) => { const x = new Date(r.em); return x >= d.ini && x <= d.fim; }).map((r) => [dataHoraCurta(new Date(r.em)), r.nome, r.fornecedor, r.nf, r.temp ?? '', r.fora ? 'sim' : 'não', r.qtd, r.lote, r.validade, r.embalagemOk ? 'sim' : 'não', r.sifOk ? 'sim' : 'não', r.por, r.verificadoPor || '', r.verificadoEm ? dataHoraCurta(new Date(r.verificadoEm)) : ''])]);
     if (c.dataset.csv === 'checklists') baixarCSV(`checklists-${dia}.csv`, [['data', 'checklist', 'item', 'feito', 'obs', 'por'], ...d.checks.flatMap((x) => x.itens.map((i) => [dataHoraCurta(new Date(x.em)), x.nome, i.texto, i.ok ? 'sim' : 'não', i.obs, x.por]))]);
   });
   $('#relPdf', el).addEventListener('click', () => {
@@ -1362,10 +1409,11 @@ function telaRelatorios() {
       <div class="rel-topo"><div><h1>Controle de segurança dos alimentos</h1><div><b>${esc(e.nome || 'Estabelecimento')}</b>${e.cnpj ? ` · CNPJ ${esc(e.cnpj)}` : ''}</div><div>${esc(e.endereco || '')}${e.telefone ? ` · ${esc(e.telefone)}` : ''}</div></div><div style="text-align:right">Período: ${dataCurta(d.ini)} a ${dataCurta(d.fim)}<br>Gerado em ${dataHoraCurta(new Date())}</div></div>
       <div class="rel-resumo"><div><strong>${d.etq.reduce((n, x) => n + (x.qtd || 1), 0)}</strong>etiquetas</div><div><strong>${d.perdas.length}</strong>descartes${d.p.valor ? ` (${moeda(d.p.valor)})` : ''}</div><div><strong>${d.temps.length}</strong>temperaturas (${d.temps.filter((t) => t.fora).length} fora)</div><div><strong>${d.checks.length}</strong>checklists</div></div>
       <h2>Etiquetas emitidas (RDC 216/2004, itens 4.8.6 e 4.8.18)</h2>${tab(['Impressa', 'Produto', 'Tipo', 'Aberto ou preparado', 'Validade', 'Lote', 'Responsável'], d.etq.map((x) => [dataHoraCurta(new Date(x.impressoEm)), x.nome, TIPOS[x.tipo]?.nome, dataHoraCurta(new Date(x.manip)), textoVence(x), x.lote, x.resp]))}
-      <h2>Temperaturas dos equipamentos</h2>${tab(['Data', 'Equipamento', 'Medida', 'Faixa', 'Situação', 'Ação corretiva', 'Por'], d.temps.map((t) => { const eq = db.equipamentos.find((x) => x.id === t.equipId); return [dataHoraCurta(new Date(t.em)), nomeEquip(t.equipId), fmtTemp(t.valor), eq ? faixaTxt(eq) : '', t.fora ? 'FORA' : 'ok', t.acao, t.por]; }))}
+      <h2>Temperaturas dos equipamentos</h2>${tab(['Data', 'Equipamento', 'Medida', 'Faixa', 'Situação', 'Ação corretiva', 'Por', 'Conferido'], d.temps.map((t) => { const eq = db.equipamentos.find((x) => x.id === t.equipId); return [dataHoraCurta(new Date(t.em)), nomeEquip(t.equipId), fmtTemp(t.valor), eq ? faixaTxt(eq) : '', t.fora ? 'FORA' : 'ok', t.acao, t.por, conferencia(t)]; }))}
       <h2>Checklists</h2>${tab(['Data', 'Checklist', 'Itens feitos', 'Não feitos', 'Por'], d.checks.map((x) => [dataHoraCurta(new Date(x.em)), x.nome, x.itens.filter((i) => i.ok).length, x.itens.filter((i) => !i.ok).map((i) => i.texto + (i.obs ? ` (${i.obs})` : '')).join('; '), x.por]))}
-      <h2>Recebimento de mercadorias</h2>${tab(['Data', 'Produto', 'Fornecedor', 'NF', 'Temperatura', 'Lote', 'Validade', 'Conferência', 'Por'], db.recebimentos.filter((r) => { const x = new Date(r.em); return x >= d.ini && x <= d.fim; }).map((r) => [dataHoraCurta(new Date(r.em)), r.nome, r.fornecedor, r.nf, r.temp !== null && r.temp !== undefined ? fmtTemp(r.temp) + (r.fora ? ' (acima)' : '') : '', r.lote, r.validade ? dataCurta(deISOData(r.validade)) : '', [r.embalagemOk ? 'embalagem ok' : 'embalagem com problema', r.sifOk ? 'SIF ok' : 'sem SIF'].join(', '), r.por]))}
+      <h2>Recebimento de mercadorias</h2>${tab(['Data', 'Produto', 'Fornecedor', 'NF', 'Temperatura', 'Lote', 'Validade', 'Conferência', 'Por', 'Conferido'], db.recebimentos.filter((r) => { const x = new Date(r.em); return x >= d.ini && x <= d.fim; }).map((r) => [dataHoraCurta(new Date(r.em)), r.nome, r.fornecedor, r.nf, r.temp !== null && r.temp !== undefined ? fmtTemp(r.temp) + (r.fora ? ' (acima)' : '') : '', r.lote, r.validade ? dataCurta(deISOData(r.validade)) : '', [r.embalagemOk ? 'embalagem ok' : 'embalagem com problema', r.sifOk ? 'SIF ok' : 'sem SIF'].join(', '), r.por, conferencia(r)]))}
       <h2>Descartes</h2>${tab(['Data', 'Produto', 'Motivo', 'Peso', 'Por'], d.perdas.map((x) => [dataHoraCurta(new Date(x.baixa.em)), x.nome, MOTIVOS[x.baixa.motivo], x.baixa.pesoKg ? fmtKg(x.baixa.pesoKg) : '', x.baixa.por]))}
+      <div class="rel-assinaturas">${['Responsável pelo estabelecimento', 'Visto do responsável técnico'].map((titulo) => `<div class="rel-assinatura"><h2>${esc(titulo)}</h2><div class="rel-assinatura-campos"><span>Nome <i></i></span><span>Assinatura <i></i></span><span>Data ___/___/______</span></div></div>`).join('')}<p>Registros verificados, datados e rubricados (Portaria SES/RS 799/2023).</p></div>
       <div class="rel-rodape">Gerado pela Porto Etiquetas · Porto Balanças (51) 3095-3007</div></div>`;
     setTimeout(() => window.print(), 100);
   });
@@ -1502,7 +1550,7 @@ function abrirRecebimento() {
     if (etiquetar && !val) { erro('Informe a validade para imprimir a etiqueta.'); return; }
     if (val && val < soData(new Date())) { erro('Essa validade já passou: não receba o produto.'); return; }
     const fora = temp !== null && ((cons === 'resfriado' && temp > 7) || (cons === 'congelado' && temp > -12));
-    const rec = { id: novoId(), em: new Date().toISOString(), produtoId: p.id, nome: p.nome, fornecedor: $('#rcForn', el).value.trim(), nf: $('#rcNF', el).value.trim(), temp, fora, qtd: $('#rcQtd', el).value.trim(), lote: $('#rcLote', el).value.trim(), validade: val ? paraISOData(val) : '', conservacao: cons, embalagemOk: $('#rcEmb', el).checked, sifOk: $('#rcSif', el).checked, por: usuario()?.nome || cfg().ultimoResp || '' };
+    const rec = { id: novoId(), em: new Date().toISOString(), produtoId: p.id, nome: p.nome, fornecedor: $('#rcForn', el).value.trim(), nf: $('#rcNF', el).value.trim(), temp, fora, qtd: $('#rcQtd', el).value.trim(), lote: $('#rcLote', el).value.trim(), validade: val ? paraISOData(val) : '', conservacao: cons, embalagemOk: $('#rcEmb', el).checked, sifOk: $('#rcSif', el).checked, por: usuario()?.nome || cfg().ultimoResp || '', verificadoPor: '', verificadoEm: '' };
     if (etiquetar) {
       const fim = fimDoDia(val);
       const reg = { id: novoId(), codigo: novoCodigo(), tipo: 'recebido', produtoId: p.id, nome: p.nome, conservacao: cons, obs: p.obs || '', manip: rec.em, original: '', vence: fim.toISOString(), unidade: 'd', lote: rec.lote, peso: rec.qtd, marca: p.marca || '', sif: p.sif || '', local: '', fornecedor: rec.fornecedor, alergenicos: p.alergenicos || [], resp: rec.por, respId: usuario()?.id || '', qtd: 1, impressoEm: '', baixa: null };
@@ -1562,6 +1610,7 @@ document.addEventListener('click', (ev) => {
     if (a === 'novo-check') editarChecklist();
     if (a === 'producao') abrirProducao();
     if (a === 'recebimento') abrirRecebimento();
+    if (a === 'conferir-registros') abrirConferencia();
     return;
   }
   const achar = (id) => db.etiquetas.find((e) => e.id === id);

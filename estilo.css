@@ -389,12 +389,19 @@ body.com-folha .aviso { bottom: calc(100px + var(--seg-baixo)); }
   .rel-topo h1 { font-size: 15pt; color: var(--marinho); }
   .rel h2 { font-size: 11.5pt; color: var(--marinho); margin: 14px 0 6px; }
   .rel table { width: 100%; border-collapse: collapse; font-size: 9pt; }
-  .rel th, .rel td { border: 1px solid #cbd5e1; padding: 4px 6px; text-align: left; }
+  .rel th, .rel td { border: 1px solid #cbd5e1; padding: 4px 6px; text-align: left; overflow-wrap: anywhere; }
   .rel th { background: #f1f5f9; }
   .rel tr { break-inside: avoid; }
   .rel-resumo { display: flex; gap: 10px; }
   .rel-resumo div { flex: 1; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; }
   .rel-resumo strong { display: block; font-size: 14pt; }
+  .rel-assinaturas { margin-top: 18px; break-inside: avoid; page-break-inside: avoid; }
+  .rel-assinatura { margin-top: 16px; }
+  .rel-assinatura-campos { display: flex; gap: 12px; align-items: flex-end; font-size: 9pt; }
+  .rel-assinatura-campos span { display: flex; gap: 5px; flex: 1; min-width: 0; }
+  .rel-assinatura-campos i { flex: 1; min-width: 20mm; height: 1em; border-bottom: 1px solid #000; }
+  .rel-assinatura-campos span:last-child { flex: none; white-space: nowrap; }
+  .rel-assinaturas p { margin: 10px 0 0; font-size: 9pt; }
   .rel-rodape { margin-top: 18px; font-size: 8.5pt; color: #64748b; }
 }
 @media (min-width: 720px) {

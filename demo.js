@@ -66,7 +66,7 @@ export function carregarDemonstracao() {
         let valor = eq.tipo === 'freezer' ? -20 - Math.round(sorte() * 30) / 10 : 2 + Math.round(sorte() * 25) / 10;
         let acao = '';
         if ((n === -4 && eq.tipo === 'geladeira' && v === 1) || (n === -2 && eq.tipo === 'freezer' && v === 0)) { valor = eq.tipo === 'freezer' ? -14 : 8.5; acao = eq.tipo === 'freezer' ? 'Chamei a manutenção' : 'Ajustei o termostato'; }
-        db.temperaturas.push({ id: novoId(), equipId: eq.id, valor, em: dia(n, v ? 17 : 7, 30).toISOString(), por: pessoas[(n + v + 7) % 3].nome, fora: valor < eq.min || valor > eq.max, acao });
+        db.temperaturas.push({ id: novoId(), equipId: eq.id, valor, em: dia(n, v ? 17 : 7, 30).toISOString(), por: pessoas[(n + v + 7) % 3].nome, fora: valor < eq.min || valor > eq.max, acao, verificadoPor: n < -2 ? pessoas[0].nome : '', verificadoEm: n < -2 ? dia(n + 1, 8).toISOString() : '' });
       }
     }
   }
