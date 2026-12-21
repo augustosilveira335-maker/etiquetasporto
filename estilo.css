@@ -13,6 +13,9 @@
   --ok: #147548;
   --erro: #bc303a;
   --p-verde: #e4f4e8; --p-amarelo: #fbf1d8; --p-roxo: #ece8fb; --p-azul: #e5edfb; --p-rosa: #fbe7e6; --p-cinza: #eef0f4; --p-laranja: #fdebd9;
+  /* cores do visual v5 (estavam em uso sem definição: botões principais saíam brancos e invisíveis) */
+  --s100: #f1f5f9; --s200: #e2e8f0; --s300: #cbd5e1; --s400: #94a3b8; --s500: #64748b; --s600: #475569; --s700: #334155; --s900: #0f172a; --s950: #020617;
+  --ambar: #ffbf46; --ambar2: #f5ad1f; --borda: #e2e8f0; --marinho: #172c50;
   --raio: 12px;
   --sombra: 0 0 0 1px #dfded7, 0 2px 3px #18284105;
   --fonte: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
