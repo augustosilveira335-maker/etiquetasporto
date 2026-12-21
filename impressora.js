@@ -1,4 +1,4 @@
-// Impressão: Bluetooth (BLE) direto do navegador, impressora instalada no aparelho, ou app RawBT no Android.
+// Impressão: Bluetooth BLE ou comum direto do navegador, impressora instalada no aparelho, ou app RawBT no Android.
 // Linguagens: ESC/POS (impressoras de cupom, como a VT MTP-III), TSPL (etiquetadoras), ZPL (Zebra) e CPCL (portáteis).
 
 const UUID = (x) => `0000${x}-0000-1000-8000-00805f9b34fb`;
@@ -96,6 +96,84 @@ export const impressora = {
     try { await this.disp?.forget?.(); } catch { /* nada */ }
     this.disp = null;
     this.carac = null;
+    this.aoMudar?.();
+  },
+};
+
+const SPP = '00001101-0000-1000-8000-00805f9b34fb';
+export const serial = {
+  porta: null,
+  aoMudar: null,
+  get nome() { return 'Impressora Bluetooth'; },
+  temSerial() { return typeof navigator !== 'undefined' && !!navigator.serial; },
+  conectada() { return !!this.porta?.writable; },
+
+  async escolher() {
+    const porta = await navigator.serial.requestPort({ filters: [{ bluetoothServiceClassId: SPP }], allowedBluetoothServiceClassIds: [SPP] });
+    await this.abrir(porta);
+    return porta;
+  },
+
+  // A porta já autorizada pode abrir sem mostrar a lista de impressoras.
+  async lembrar() {
+    if (!this.temSerial()) return false;
+    try {
+      const portas = await navigator.serial.getPorts();
+      const porta = portas.find((p) => p.getInfo().bluetoothServiceClassId === SPP) || portas[0];
+      if (!porta) return false;
+      await this.abrir(porta);
+      return true;
+    } catch { return false; }
+  },
+
+  async abrir(porta) {
+    if (this.porta !== porta && this.conectada()) await this.desconectar();
+    this.porta = porta;
+    if (!porta.__ouvindo) {
+      porta.addEventListener('disconnect', () => { if (this.porta === porta) this.desconectar(); });
+      porta.__ouvindo = true;
+    }
+    if (!porta.writable) {
+      const abertura = porta.open({ baudRate: 9600 });
+      try {
+        await comPrazo(abertura, 15000, 'A impressora não respondeu. Confira se está ligada e pareada no Bluetooth do celular (senha 0000).');
+      } catch (e) {
+        // Se abrir depois do prazo, fecha para a próxima tentativa começar de novo.
+        abertura.then(() => porta.close()).catch(() => {});
+        throw e;
+      }
+    }
+    this.aoMudar?.();
+  },
+
+  async enviar(bytes, { progresso } = {}) {
+    if (!this.conectada()) {
+      if (!this.porta) throw new Error('Nenhuma impressora conectada.');
+      await this.abrir(this.porta);
+    }
+    let escritor, falhou = false;
+    try {
+      escritor = this.porta.writable.getWriter();
+      for (let i = 0; i < bytes.length; i += 512) {
+        await escritor.ready;
+        await escritor.write(bytes.slice(i, i + 512));
+        progresso?.(Math.min(1, (i + 512) / bytes.length));
+      }
+    } catch (e) { falhou = true; throw e; }
+    finally {
+      escritor?.releaseLock();
+      if (falhou) await this.desconectar();
+    }
+  },
+
+  async desconectar() {
+    try { await this.porta?.close(); } catch { /* nada */ }
+    this.aoMudar?.();
+  },
+  async esquecer() {
+    await this.desconectar();
+    try { await this.porta?.forget?.(); } catch { /* nada */ }
+    this.porta = null;
     this.aoMudar?.();
   },
 };

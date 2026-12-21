@@ -235,6 +235,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--s400); box-shado
 .opcao[aria-pressed=true] { border-color: var(--s900); box-shadow: inset 0 0 0 1px var(--s900); background: var(--fundo); }
 .segmento, .segmento-abas { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--s100); border-radius: 9px; padding: 3px; gap: 2px; }
 .segmento-abas { display: inline-grid; justify-self: start; }
+.segmento.formas { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .segmento button, .segmento-abas button { border: 0; background: none; border-radius: 7px; padding: 6px 12px; font-weight: 500; font-size: 13.5px; color: var(--s500); }
 .segmento button[aria-pressed=true], .segmento-abas button[aria-pressed=true] { background: #fff; color: var(--s900); box-shadow: 0 1px 2px rgba(15, 23, 42, .08), 0 0 0 1px rgba(15, 23, 42, .04); }
 .pessoas { display: flex; flex-wrap: wrap; gap: 6px; }
