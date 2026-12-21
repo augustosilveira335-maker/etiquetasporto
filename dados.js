@@ -72,6 +72,43 @@ export const db = {
   },
 };
 
+// ---------------------------------------------------------------- PIN da equipe
+export const temPin = (m) => !!(m?.pinHash || m?.pin);
+export async function hashPin(pin, sal, iter = 100000) {
+  if (!crypto.subtle) return null;
+  const bytes = sal ? Uint8Array.from(atob(sal), (c) => c.charCodeAt(0)) : crypto.getRandomValues(new Uint8Array(16));
+  const chave = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const hash = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes, iterations: iter }, chave, 256);
+  return { pinHash: btoa(String.fromCharCode(...new Uint8Array(hash))), pinSal: btoa(String.fromCharCode(...bytes)), pinIter: iter };
+}
+export async function conferirPin(m, digitado) {
+  if (m.pinHash) {
+    if (!crypto.subtle || !m.pinSal || !Number.isInteger(m.pinIter) || m.pinIter < 1) return false;
+    try {
+      const novo = await hashPin(digitado, m.pinSal, m.pinIter);
+      const atual = atob(novo.pinHash), salvo = atob(m.pinHash);
+      let diferenca = salvo.length ^ 32;
+      for (let i = 0; i < 32; i++) diferenca |= atual.charCodeAt(i) ^ (salvo.charCodeAt(i) || 0);
+      return diferenca === 0;
+    } catch { return false; }
+  }
+  if (!m.pin || digitado !== m.pin) return false;
+  const hash = await hashPin(digitado);
+  if (hash) { Object.assign(m, hash); delete m.pin; db.salvar('equipe'); }
+  return true;
+}
+export async function migrarPins() {
+  if (!crypto.subtle) return;
+  let mudou = false;
+  for (const m of db.equipe) {
+    if (!Object.hasOwn(m, 'pin')) continue;
+    if (m.pin && !m.pinHash) Object.assign(m, await hashPin(m.pin));
+    delete m.pin;
+    mudou = true;
+  }
+  if (mudou) db.salvar('equipe');
+}
+
 // ---------------------------------------------------------------- versão 1 -> 2
 function regraDias(n) { return Number.isFinite(n) ? { v: n, u: 'd' } : null; }
 function produtoDaV1(p) {

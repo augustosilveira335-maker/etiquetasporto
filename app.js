@@ -1,5 +1,6 @@
 import { db, novoId, novoCodigo, normal, soData, deISOData, paraISOData, paraLocalDT, deLocalDT, diasEntre, diaSemana, dataCurta, dataHoraCurta, horaCurta, fmtRegra, CONSERVACOES, TIPOS, modosDe, calcular, venceDe, textoVence, situacao, relativo, ativas, maisAntigas, gerarLote, linkEtiqueta, lerLinkEtiqueta, TIPOS_EQUIP, foraDaFaixa, faixaTxt, produtosDaBiblioteca, CATEGORIAS, quandoFalharGravar, TIPOS_ETIQUETAR, ALERGENICOS } from './dados.js';
 import { FUSOS, fusoAtual, partes, somarDias, fimDoDia, inicioDoMes, horaDoDia, anoDe, diaSemanaLongo, dataPorExtenso } from './dados.js';
+import { hashPin, conferirPin, migrarPins, temPin } from './dados.js';
 import { TAMANHOS, desenhar, desenharTeste, paraBits, pintarBits, fazerQR, colocarNaCabeca } from './etiqueta.js';
 import { impressora, serial, montarBytes, viaRawBT, viaSistema, juntar } from './impressora.js';
 import { ligarLeitor } from './leitor.js';
@@ -41,11 +42,13 @@ function confirmar() {
 function saudacao() { const h = horaDoDia(new Date()); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
 
 db.carregar();
+await migrarPins().catch(() => {}); // não trava o app se falhar
 quandoFalharGravar(() => aviso('Não consegui salvar neste aparelho (memória cheia?).'));
 const cfg = () => db.cfg;
 const usuario = () => db.equipe.find((m) => m.id === cfg().usuario) || null;
 const podeGerenciar = () => !cfg().equipeTrava || !db.equipe.some((m) => m.papel === 'gerente') || usuario()?.papel === 'gerente';
 const conferido = (r) => !!(r.verificadoPor && r.verificadoEm);
+const antesDeHoje = (data) => !!data && soData(data) < soData(new Date());
 
 // ================================================================ data e hora
 let relogio = null, ultimaConferencia = -Infinity, conferindo = null;
@@ -642,7 +645,8 @@ function abrirNovaEtiqueta(p) {
   const el = abrirFolha({ titulo: p.nome, sobre: p.categoria, aoFechar: () => { rasc = null; }, corpo: `
     <div class="segmento" id="etqTipo" role="group" aria-label="Tipo de etiqueta">${TIPOS_ETIQUETAR.map((k) => `<button type="button" data-tipo="${k}" aria-pressed="${k === tipo}">${TIPOS[k].nome}</button>`).join('')}</div>
     <fieldset class="campo"><legend>Como vai ser guardado</legend><div class="opcoes" id="etqConserv"></div></fieldset>
-    <label class="campo"><span id="rotQuando">Aberto em</span><input id="etqManip" type="datetime-local"></label>
+    <label class="campo"><span id="rotQuando">Aberto em</span><input id="etqManip" type="datetime-local" aria-describedby="etqDataDica"></label>
+    <p class="dica" id="etqDataDica" hidden>Data antes de hoje: vai pedir o PIN do gerente.</p>
     <p class="dica" data-dica-hora>${dicaHora()}</p>
     <label class="campo" id="campoOriginal"><span>Validade da embalagem <em>se vencer antes, vale ela</em></span><input id="etqOriginal" type="date"></label>
     <details class="bloco avancado" id="etqMais"><summary>Lote, peso e mais detalhes</summary>
@@ -704,6 +708,7 @@ function registroDe(r) {
 function atualizarEtiqueta(el) {
   if (!rasc) return;
   const r = lerRascunho(el);
+  $('#etqDataDica', el).hidden = !cfg().equipeTrava || !r.ok || !antesDeHoje(r.manip);
   const dicaMarca = $('#etqMarcaDica', el);
   if (dicaMarca) dicaMarca.hidden = rasc.tipo !== 'aberto' || !!r.marca;
   const box = $('#resultado', el);
@@ -730,16 +735,20 @@ async function imprimirRascunho(el, modo = cfg().imp.via) {
   if (!r.ok) { aviso('Confira a data e a hora.'); return; }
   if (r.original && r.original < soData(r.manip)) { aviso('Produto vencido: não etiquete.'); return; }
   const reg = registroDe(r);
-  const ok = await imprimirRegistro(reg, r.qtd, modo, $('#btnImprimir', el), (m) => imprimirRascunho(el, m));
-  if (!ok || modo === 'imagem') return;
-  if (r.resp) { cfg().ultimoResp = r.resp; db.salvar('cfg'); }
-  reg.impressoEm = new Date().toISOString();
-  db.etiquetas.unshift(reg);
-  if (db.etiquetas.length > 5000) db.etiquetas.length = 5000;
-  db.salvar('etiquetas');
-  fecharFolhas();
-  renderAba();
-  avisoImpressao(['bluetooth', 'serial'].includes(viaImpressao(modo)) ? (r.qtd > 1 ? `${r.qtd} etiquetas enviadas para a impressora` : 'Etiqueta enviada para a impressora') : 'Etiqueta registrada nas validades', modo);
+  const imprimir = async () => {
+    const ok = await imprimirRegistro(reg, r.qtd, modo, $('#btnImprimir', el), (m) => imprimirRascunho(el, m));
+    if (!ok || modo === 'imagem') return;
+    if (r.resp) { cfg().ultimoResp = r.resp; db.salvar('cfg'); }
+    reg.impressoEm = new Date().toISOString();
+    db.etiquetas.unshift(reg);
+    if (db.etiquetas.length > 5000) db.etiquetas.length = 5000;
+    db.salvar('etiquetas');
+    fecharFolhas();
+    renderAba();
+    avisoImpressao(['bluetooth', 'serial'].includes(viaImpressao(modo)) ? (r.qtd > 1 ? `${r.qtd} etiquetas enviadas para a impressora` : 'Etiqueta enviada para a impressora') : 'Etiqueta registrada nas validades', modo);
+  };
+  if (antesDeHoje(r.manip)) return autorizarGerente('Data antes de hoje', imprimir);
+  return imprimir();
 }
 
 // ================================================================ validades, baixa, detalhe e leitor
@@ -917,7 +926,7 @@ function abrirEquip(eq = null) {
     if (novo) db.equipamentos.push({ id: novoId(), ...dados }); else Object.assign(eq, dados);
     db.salvar('equipamentos'); fecharFolha(); renderAba();
   });
-  $('#eqExcluir', el)?.addEventListener('click', () => { const i = db.equipamentos.indexOf(eq); db.equipamentos.splice(i, 1); db.salvar('equipamentos'); fecharFolha(); renderAba(); aviso(`${eq.nome} excluído`, { rotulo: 'Desfazer', fn: () => { db.equipamentos.splice(i, 0, eq); db.salvar('equipamentos'); renderAba(); } }); });
+  $('#eqExcluir', el)?.addEventListener('click', () => autorizarGerente('Excluir', () => { const i = db.equipamentos.indexOf(eq); db.equipamentos.splice(i, 1); db.salvar('equipamentos'); fecharFolha(); renderAba(); aviso(`${eq.nome} excluído`, { rotulo: 'Desfazer', fn: () => { db.equipamentos.splice(i, 0, eq); db.salvar('equipamentos'); renderAba(); } }); }));
 }
 function fazerChecklist(ck) {
   const resp = ck.itens.map(() => ({ ok: null, obs: '' }));
@@ -955,7 +964,7 @@ function editarChecklist(ck = null) {
     if (ck) Object.assign(ck, dados); else db.checklists.push({ id: novoId(), ...dados });
     db.salvar('checklists'); fecharFolha(); renderAba();
   });
-  $('#ckExcluir', el)?.addEventListener('click', () => { const i = db.checklists.indexOf(ck); db.checklists.splice(i, 1); db.salvar('checklists'); fecharFolha(); renderAba(); aviso(`${ck.nome} excluído`, { rotulo: 'Desfazer', fn: () => { db.checklists.splice(i, 0, ck); db.salvar('checklists'); renderAba(); } }); });
+  $('#ckExcluir', el)?.addEventListener('click', () => autorizarGerente('Excluir', () => { const i = db.checklists.indexOf(ck); db.checklists.splice(i, 1); db.salvar('checklists'); fecharFolha(); renderAba(); aviso(`${ck.nome} excluído`, { rotulo: 'Desfazer', fn: () => { db.checklists.splice(i, 0, ck); db.salvar('checklists'); renderAba(); } }); }));
 }
 
 // ================================================================ mais
@@ -1078,7 +1087,7 @@ function abrirProduto(p = null, nomeInicial = '') {
     db.salvar('produtos'); fecharFolha(); atualizarListasAbertas(); renderAba();
     aviso(p ? 'Produto atualizado' : `${nome} cadastrado`);
   });
-  $('#pExcluir', el)?.addEventListener('click', () => { const i = db.produtos.indexOf(p); db.produtos.splice(i, 1); db.salvar('produtos'); fecharFolha(); atualizarListasAbertas(); renderAba(); aviso(`${p.nome} excluído`, { rotulo: 'Desfazer', fn: () => { db.produtos.splice(i, 0, p); db.salvar('produtos'); atualizarListasAbertas(); renderAba(); } }); });
+  $('#pExcluir', el)?.addEventListener('click', () => autorizarGerente('Excluir', () => { const i = db.produtos.indexOf(p); db.produtos.splice(i, 1); db.salvar('produtos'); fecharFolha(); atualizarListasAbertas(); renderAba(); aviso(`${p.nome} excluído`, { rotulo: 'Desfazer', fn: () => { db.produtos.splice(i, 0, p); db.salvar('produtos'); atualizarListasAbertas(); renderAba(); } }); }));
 }
 function atualizarListasAbertas() { for (const f of pilha) f.el.__lista?.(); }
 function carregarBiblioteca() {
@@ -1092,8 +1101,8 @@ function telaEquipe() {
   const el = abrirFolha({ titulo: 'Equipe', sobre: 'Quem etiqueta e registra', corpo: `
     <div id="listaEquipe" class="lista"></div>
     <button type="button" class="btn btn-pri" id="eqAdd"><svg class="ic"><use href="#i-adic"/></svg>Adicionar pessoa</button>
-    <div class="bloco"><label class="marcar"><input type="checkbox" id="eqTrava" ${cfg().equipeTrava ? 'checked' : ''}><span>Só gerente mexe em produtos, equipe e ajustes</span></label><p class="dica">Com PIN, cada pessoa entra com o próprio código. O responsável sai automático na etiqueta, nas temperaturas e nos checklists.</p></div>` });
-  const lista = () => { $('#listaEquipe', el).innerHTML = db.equipe.map((m) => `<button type="button" class="linha-menu" data-membro="${m.id}"><span class="avatar" style="width:42px;height:42px;background:var(--porto-claro)">${esc(iniciais(m.nome))}</span><div><strong>${esc(m.nome)}</strong><span>${m.papel === 'gerente' ? 'Gerente' : 'Cozinha'}${m.pin ? ' · com PIN' : ''}${m.id === cfg().usuario ? ' · usando agora' : ''}</span></div><svg><use href="#i-seta"/></svg></button>`).join('') || '<p class="dica">Ninguém cadastrado ainda.</p>'; };
+    <div class="bloco"><label class="marcar"><input type="checkbox" id="eqTrava" ${cfg().equipeTrava ? 'checked' : ''}><span>Só gerente mexe em produtos, equipe e ajustes</span></label><p class="dica">Com PIN, cada pessoa entra com o próprio código. O responsável sai automático na etiqueta, nas temperaturas e nos checklists. Com a trava, data antes de hoje e excluir pedem o PIN do gerente.</p></div>` });
+  const lista = () => { $('#listaEquipe', el).innerHTML = db.equipe.map((m) => `<button type="button" class="linha-menu" data-membro="${m.id}"><span class="avatar" style="width:42px;height:42px;background:var(--porto-claro)">${esc(iniciais(m.nome))}</span><div><strong>${esc(m.nome)}</strong><span>${m.papel === 'gerente' ? 'Gerente' : 'Cozinha'}${temPin(m) ? ' · com PIN' : ''}${m.id === cfg().usuario ? ' · usando agora' : ''}</span></div><svg><use href="#i-seta"/></svg></button>`).join('') || '<p class="dica">Ninguém cadastrado ainda.</p>'; };
   lista();
   el.__lista = lista;
   $('#eqAdd', el).addEventListener('click', () => abrirMembro());
@@ -1104,18 +1113,35 @@ function abrirMembro(m = null) {
   const el = abrirFolha({ titulo: m ? m.nome : 'Nova pessoa', corpo: `
     <label class="campo"><span>Nome</span><input id="mNome" maxlength="24" value="${esc(m?.nome || '')}"></label>
     <div class="campo"><span>Função</span><div class="segmento"><button type="button" data-papel="cozinha" aria-pressed="${m?.papel !== 'gerente'}">Cozinha</button><button type="button" data-papel="gerente" aria-pressed="${m?.papel === 'gerente'}">Gerente</button></div></div>
-    <label class="campo"><span>PIN de 4 números <em>opcional</em></span><input id="mPin" inputmode="numeric" maxlength="4" value="${esc(m?.pin || '')}" autocomplete="off"></label><p class="erro" id="mErro" hidden></p>`,
+    <label class="campo"><span id="mPinRotulo">${temPin(m) ? 'PIN de 4 números (em branco mantém o atual)' : 'PIN de 4 números <em>opcional</em>'}</span><input id="mPin" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password"></label>
+    ${temPin(m) ? '<button type="button" class="link" id="mTirarPin">Tirar o PIN</button>' : ''}<p class="erro" id="mErro" hidden></p>`,
   rodape: `${m ? '<button type="button" class="btn btn-perigo" id="mExcluir">Excluir</button>' : ''}<button type="button" class="btn btn-pri btn-grande" id="mSalvar">Salvar</button>` });
   let papel = m?.papel === 'gerente' ? 'gerente' : 'cozinha';
+  let tirarPin = false, salvando = false;
+  $('#mTirarPin', el)?.addEventListener('click', (ev) => {
+    tirarPin = true; $('#mPin', el).value = ''; ev.currentTarget.hidden = true;
+    $('#mPinRotulo', el).textContent = 'PIN de 4 números (opcional)';
+  });
   el.addEventListener('click', (ev) => { const b = ev.target.closest('[data-papel]'); if (!b) return; papel = b.dataset.papel; $$('[data-papel]', el).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); });
-  $('#mSalvar', el).addEventListener('click', () => {
+  $('#mSalvar', el).addEventListener('click', async () => {
+    if (salvando) return;
     const nome = $('#mNome', el).value.trim(), pin = $('#mPin', el).value.trim();
     const erro = !nome ? 'Escreva o nome.' : pin && !/^\d{4}$/.test(pin) ? 'O PIN tem 4 números.' : '';
     if (erro) { $('#mErro', el).textContent = erro; $('#mErro', el).hidden = false; return; }
-    if (m) Object.assign(m, { nome, papel, pin }); else { const novo = { id: novoId(), nome, papel, pin }; db.equipe.push(novo); if (!cfg().usuario) cfg().usuario = novo.id; }
-    db.salvar('equipe', 'cfg'); fecharFolha(); atualizarListasAbertas(); renderAba();
+    salvando = true; $('#mSalvar', el).disabled = true;
+    try {
+      const dados = { nome, papel };
+      if (pin) Object.assign(dados, await hashPin(pin) || { pin });
+      if (!el.isConnected) return;
+      const pessoa = m || { id: novoId() };
+      if (pin || tirarPin) for (const k of ['pin', 'pinHash', 'pinSal', 'pinIter']) delete pessoa[k];
+      Object.assign(pessoa, dados);
+      if (!m) { db.equipe.push(pessoa); if (!cfg().usuario) cfg().usuario = pessoa.id; }
+      db.salvar('equipe', 'cfg'); fecharFolha(); atualizarListasAbertas(); renderAba();
+    } catch { $('#mErro', el).textContent = 'Não consegui salvar o PIN. Tente de novo.'; $('#mErro', el).hidden = false; }
+    finally { salvando = false; $('#mSalvar', el).disabled = false; }
   });
-  $('#mExcluir', el)?.addEventListener('click', () => { db.equipe.splice(db.equipe.indexOf(m), 1); if (cfg().usuario === m.id) cfg().usuario = ''; db.salvar('equipe', 'cfg'); fecharFolha(); atualizarListasAbertas(); renderAba(); });
+  $('#mExcluir', el)?.addEventListener('click', () => autorizarGerente('Excluir', () => { db.equipe.splice(db.equipe.indexOf(m), 1); if (cfg().usuario === m.id) cfg().usuario = ''; db.salvar('equipe', 'cfg'); fecharFolha(); atualizarListasAbertas(); renderAba(); }));
 }
 function escolherUsuario() {
   const el = abrirFolha({ titulo: 'Quem está usando?', menu: true, corpo: `<div class="pessoas">${db.equipe.map((m) => `<button type="button" class="pessoa" data-quem="${m.id}" aria-pressed="${m.id === cfg().usuario}"><span class="avatar">${esc(iniciais(m.nome))}</span>${esc(m.nome)}</button>`).join('')}</div><button type="button" class="btn btn-sec" data-fecha>Cancelar</button>` });
@@ -1125,7 +1151,7 @@ function escolherUsuario() {
     const m = db.equipe.find((x) => x.id === b.dataset.quem);
     fecharFolha();
     const entrar = () => { cfg().usuario = m.id; db.salvar('cfg'); renderAba(); aviso(`Olá, ${primeiroNome(m.nome)}`); };
-    if (m.pin) pedirPin(m, entrar); else entrar();
+    if (temPin(m)) pedirPin(m, entrar); else entrar();
   });
 }
 function quemConfere(ok) {
@@ -1139,7 +1165,7 @@ function quemConfere(ok) {
       if (!b) return;
       const m = gerentes.find((g) => g.id === b.dataset.gerente);
       fecharFolha();
-      if (m.pin) pedirPin(m, () => ok(m.nome)); else ok(m.nome);
+      if (temPin(m)) pedirPin(m, () => ok(m.nome)); else ok(m.nome);
     });
     return;
   }
@@ -1151,15 +1177,37 @@ function quemConfere(ok) {
     fecharFolha(); ok(nome);
   });
 }
-function pedirPin(m, ok) {
-  let dig = '';
-  const el = abrirFolha({ titulo: `PIN de ${primeiroNome(m.nome)}`, menu: true, corpo: `<div class="pin-pontos">${'<i></i>'.repeat(4)}</div><div class="pin">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '⌫'].map((d) => (d === '' ? '<span></span>' : `<button type="button" data-d="${d}">${d}</button>`)).join('')}</div>` });
+function autorizarGerente(motivo, ok) {
+  const gerentes = db.equipe.filter((m) => m.papel === 'gerente' && temPin(m));
+  if (!cfg().equipeTrava || !gerentes.length) return ok();
+  const titulo = `${motivo}: PIN do gerente`;
+  const atual = gerentes.find((m) => m.id === cfg().usuario);
+  if (atual || gerentes.length === 1) return pedirPin(atual || gerentes[0], ok, titulo);
+  const el = abrirFolha({ titulo: `${motivo}: qual gerente?`, menu: true, corpo: `<div class="pessoas">${gerentes.map((m) => `<button type="button" class="pessoa" data-gerente="${esc(m.id)}"><span class="avatar">${esc(iniciais(m.nome))}</span>${esc(m.nome)}</button>`).join('')}</div><button type="button" class="btn btn-sec" data-fecha>Cancelar</button>` });
   el.addEventListener('click', (ev) => {
-    const b = ev.target.closest('[data-d]');
+    const b = ev.target.closest('[data-gerente]');
     if (!b) return;
+    const m = gerentes.find((g) => g.id === b.dataset.gerente);
+    if (!m) return;
+    fecharFolha(); pedirPin(m, ok, titulo);
+  });
+}
+function pedirPin(m, ok, titulo = `PIN de ${primeiroNome(m.nome)}`) {
+  let dig = '', conferindo = false, ativo = true;
+  const el = abrirFolha({ titulo, menu: true, aoFechar: () => { ativo = false; }, corpo: `<p class="dica">${esc(m.nome)}</p><div class="pin-pontos">${'<i></i>'.repeat(4)}</div><div class="pin">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '⌫'].map((d) => (d === '' ? '<span></span>' : `<button type="button" data-d="${d}">${d}</button>`)).join('')}</div>` });
+  el.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-d]');
+    if (!b || conferindo) return;
     dig = b.dataset.d === '⌫' ? dig.slice(0, -1) : (dig + b.dataset.d).slice(0, 4);
     $$('.pin-pontos i', el).forEach((i, k) => i.classList.toggle('cheio', k < dig.length));
-    if (dig.length === 4) { if (dig === m.pin) { fecharFolha(); ok(); } else { dig = ''; $$('.pin-pontos i', el).forEach((i) => i.classList.remove('cheio')); aviso('PIN errado.'); } }
+    if (dig.length !== 4) return;
+    conferindo = true;
+    let certo = false;
+    try { certo = await conferirPin(m, dig); }
+    catch { if (ativo) aviso('Não consegui conferir o PIN. Tente de novo.'); return; }
+    finally { conferindo = false; dig = ''; $$('.pin-pontos i', el).forEach((i) => i.classList.remove('cheio')); }
+    if (!ativo) return;
+    if (certo) { fecharFolha(); ok(); } else aviso('PIN errado.');
   });
 }
 
@@ -1328,7 +1376,9 @@ function telaCopia() {
     const arq = ev.target.files?.[0];
     ev.target.value = '';
     if (!arq) return;
-    try { db.restaurar(JSON.parse(await arq.text())); fecharFolhas(); renderAba(); aviso(`Cópia restaurada: ${db.produtos.length} produtos e ${db.etiquetas.length} etiquetas`); } catch { aviso('Esse arquivo não é uma cópia deste app.'); }
+    autorizarGerente('Trocar os dados', async () => {
+      try { db.restaurar(JSON.parse(await arq.text())); await migrarPins(); fecharFolhas(); renderAba(); aviso(`Cópia restaurada: ${db.produtos.length} produtos e ${db.etiquetas.length} etiquetas`); } catch { aviso('Esse arquivo não é uma cópia deste app.'); }
+    });
   });
 }
 function apagarTudo() {
@@ -1339,9 +1389,9 @@ function telaDemo() {
   const el = abrirFolha({ titulo: 'Demonstração', sobre: 'Para mostrar ao cliente', corpo: `<div class="bloco"><p class="dica">Carrega uma semana de uso de um restaurante: etiquetas em uso e vencendo, temperaturas com 2 fora da faixa, checklists, recebimentos e perdas em reais. Os dados atuais deste aparelho são trocados pelos de exemplo.</p><button type="button" class="btn btn-pri" id="demoCarregar">Carregar demonstração</button></div>
     <div class="bloco"><p class="dica">Apaga tudo deste aparelho (produtos, etiquetas, controles e ajustes) e volta para a tela de boas-vindas.</p><button type="button" class="btn btn-perigo" id="demoApagar">Apagar tudo e começar do zero</button></div>
     <p class="dica">Link que já abre com a demonstração num aparelho novo: ${esc(location.origin)}/?demo</p>` });
-  $('#demoCarregar', el).addEventListener('click', () => { carregarDemonstracao(); db.cfg.demo = true; db.salvar('cfg'); fecharFolhas(); irPara('inicio'); aviso('Demonstração carregada'); });
+  $('#demoCarregar', el).addEventListener('click', () => autorizarGerente('Trocar os dados', () => { carregarDemonstracao(); db.cfg.demo = true; db.salvar('cfg'); fecharFolhas(); irPara('inicio'); aviso('Demonstração carregada'); }));
   let certeza = false;
-  $('#demoApagar', el).addEventListener('click', (ev) => { if (!certeza) { certeza = true; ev.currentTarget.textContent = 'Toque de novo para apagar tudo'; return; } apagarTudo(); });
+  $('#demoApagar', el).addEventListener('click', (ev) => { if (!certeza) { certeza = true; ev.currentTarget.textContent = 'Toque de novo para apagar tudo'; return; } autorizarGerente('Apagar tudo', apagarTudo); });
 }
 function telaAjuda() {
   abrirFolha({ titulo: 'Ajuda e normas', corpo: `<div class="bloco ajuda">
@@ -1698,7 +1748,7 @@ window.addEventListener('offline', () => { relogio = null; atualizarAvisoHora();
 impressora.aoMudar = serial.aoMudar = () => { atualizarTopo(); atualizarListasAbertas(); };
 carregarLogo(() => renderAba());
 if (new URLSearchParams(location.search).has('demo')) {
-  if (!db.etiquetas.length) { carregarDemonstracao(); db.cfg.demo = true; db.salvar('cfg'); }
+  if (!db.etiquetas.length) autorizarGerente('Trocar os dados', () => { carregarDemonstracao(); db.cfg.demo = true; db.salvar('cfg'); fecharFolhas(); irPara('inicio'); });
   history.replaceState(null, '', location.pathname);
 }
 irPara('inicio');
